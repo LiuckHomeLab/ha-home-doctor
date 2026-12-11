@@ -1,0 +1,106 @@
+"""Integrazione Home Doctor: segnala cosa non va in casa."""
+
+from __future__ import annotations
+
+import logging
+import os
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+
+from .const import (
+    CARD_URL,
+    DOMAIN,
+    FRONTEND_URL,
+    FRONTEND_VERSION,
+    PANEL_ELEMENT,
+    PANEL_ICON,
+    PANEL_TITLE,
+    PANEL_URL,
+    PANEL_URL_PATH,
+)
+from .coordinator import HomeDoctorCoordinator
+
+_LOGGER = logging.getLogger(__name__)
+
+PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def _async_register_frontend(hass: HomeAssistant) -> None:
+    """Registra file statici, card Lovelace e pannello in sidebar."""
+    if "frontend" not in hass.config.components or "http" not in hass.config.components:
+        return
+    try:
+        from homeassistant.components.frontend import (
+            add_extra_js_url,
+            async_register_built_in_panel,
+        )
+        from homeassistant.components.http import StaticPathConfig
+
+        frontend_dir = os.path.join(os.path.dirname(__file__), "frontend")
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(FRONTEND_URL, frontend_dir, False)]
+        )
+        add_extra_js_url(hass, f"{CARD_URL}?v={FRONTEND_VERSION}")
+        try:
+            async_register_built_in_panel(
+                hass,
+                component_name="custom",
+                sidebar_title=PANEL_TITLE,
+                sidebar_icon=PANEL_ICON,
+                frontend_url_path=PANEL_URL_PATH,
+                config={
+                    "_panel_custom": {
+                        "name": PANEL_ELEMENT,
+                        "module_url": f"{PANEL_URL}?v={FRONTEND_VERSION}",
+                        "embed_iframe": False,
+                        "trust_external": False,
+                    }
+                },
+                require_admin=False,
+            )
+        except ValueError:
+            # Pannello gia' registrato (reload/seconda entry): va bene.
+            _LOGGER.debug("Pannello Home Doctor gia' registrato")
+    except Exception:  # noqa: BLE001 - pannello/card sono opzionali
+        _LOGGER.exception("Registrazione frontend Home Doctor fallita")
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    await _async_register_frontend(hass)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Configura l'integrazione da una config entry."""
+    await _async_register_frontend(hass)
+    coordinator = HomeDoctorCoordinator(hass, entry)
+    await coordinator.async_load_store()
+    coordinator.async_track_state_changes()
+    await coordinator.async_config_entry_first_refresh()
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    return True
+
+
+async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unload_ok:
+        hass.data[DOMAIN].pop(entry.entry_id)
+        if not hass.data[DOMAIN]:
+            try:
+                from homeassistant.components.frontend import async_remove_panel
+
+                async_remove_panel(hass, PANEL_URL_PATH)
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Rimozione pannello Home Doctor non riuscita")
+    return unload_ok
