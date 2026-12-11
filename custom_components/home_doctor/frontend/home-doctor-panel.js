@@ -1,4 +1,4 @@
-// Home Doctor Panel v0.2 — pannello sidebar incluso nell'integrazione.
+// Home Doctor Panel v0.2.1 — pannello sidebar incluso nell'integrazione.
 // Punteggio salute casa, card per categoria cliccabili, filtri per
 // gravità, ricerca, problemi come card leggibili raggruppate per tipo.
 // Legge i problemi dal sensore dell'integrazione (attributo "problemi"),
@@ -154,6 +154,7 @@ class HomeDoctorPanel extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    this._syncMenu();
     this._update();
   }
 
@@ -161,8 +162,71 @@ class HomeDoctorPanel extends HTMLElement {
     this._panel = panel;
   }
 
+  set route(route) {
+    this._route = route;
+  }
+
   set narrow(narrow) {
     this._narrow = narrow;
+    this._syncMenu();
+  }
+
+  // In modalità narrow (app mobile) la barra laterale è nascosta:
+  // senza pulsante menu non si può cambiare schermata.
+  _isNarrow() {
+    if (this._narrow !== undefined && this._narrow !== null) {
+      return Boolean(this._narrow);
+    }
+    return window.matchMedia("(max-width: 870px)").matches;
+  }
+
+  _buildMenu() {
+    const bar = this.shadowRoot.querySelector("#topbar");
+    if (!bar) return;
+    bar.innerHTML = "";
+    const useHaMenuButton = () => {
+      if (!customElements.get("ha-menu-button")) return false;
+      const btn = document.createElement("ha-menu-button");
+      btn.classList.add("menu-btn");
+      bar.replaceChildren(btn);
+      this._menuBtn = btn;
+      this._syncMenu();
+      return true;
+    };
+    if (!useHaMenuButton()) {
+      // Fallback: pulsante nostro che dispatcha l'evento standard HA.
+      const btn = document.createElement("button");
+      btn.className = "menu-btn menu-fallback";
+      btn.setAttribute("aria-label", "Apri menu");
+      btn.innerHTML = '<ha-icon icon="mdi:menu"></ha-icon>';
+      btn.addEventListener("click", () => {
+        this.dispatchEvent(
+          new CustomEvent("hass-toggle-menu", {
+            bubbles: true,
+            composed: true,
+          })
+        );
+      });
+      bar.replaceChildren(btn);
+      this._menuBtn = btn;
+      // Se ha-menu-button viene definito dopo (caricamento lazy),
+      // sostituisci il fallback con l'elemento standard.
+      customElements
+        .whenDefined("ha-menu-button")
+        .then(() => useHaMenuButton())
+        .catch(() => {});
+    }
+    this._syncMenu();
+  }
+
+  _syncMenu() {
+    const bar = this.shadowRoot?.querySelector("#topbar");
+    if (bar) bar.classList.toggle("visibile", this._isNarrow());
+    const btn = this._menuBtn;
+    if (btn && btn.tagName === "HA-MENU-BUTTON") {
+      btn.hass = this._hass;
+      btn.narrow = this._isNarrow();
+    }
   }
 
   connectedCallback() {
@@ -206,12 +270,14 @@ class HomeDoctorPanel extends HTMLElement {
     this.shadowRoot.innerHTML = `
       <style>${HomeDoctorPanel._css()}</style>
       <div class="page">
+        <div class="topbar" id="topbar"></div>
         <header class="hero" id="hero"></header>
         <nav class="categorie" id="categorie" aria-label="Categorie di problemi"></nav>
         <div class="toolbar" id="toolbar"></div>
         <main id="contenuto"></main>
       </div>`;
     this._built = true;
+    this._buildMenu();
 
     this.shadowRoot.addEventListener("click", (ev) => {
       const cat = ev.target.closest("[data-categoria]");
@@ -512,6 +578,18 @@ class HomeDoctorPanel extends HTMLElement {
       * { box-sizing: border-box; }
       button { font: inherit; cursor: pointer; color: inherit; }
       .page { max-width: 1080px; margin: 0 auto; padding: 20px 20px 40px; }
+
+      .topbar { display: none; align-items: center; margin-bottom: 10px; }
+      .topbar.visibile { display: flex; }
+      .menu-btn { --mdc-icon-button-size: 44px; }
+      .menu-fallback { display: inline-flex; align-items: center;
+        justify-content: center; width: 44px; height: 44px;
+        background: none; border: none; border-radius: 50%;
+        color: var(--primary-text-color); --mdc-icon-size: 24px; }
+      .menu-fallback:active { background: var(--divider-color); }
+      @media (max-width: 760px) {
+        .topbar { display: flex; }
+      }
 
       .hero { display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
         background: var(--card-background-color);
