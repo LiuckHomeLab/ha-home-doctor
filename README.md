@@ -54,7 +54,9 @@ colpo d'occhio:
   è presente e le entità coinvolte.
 
 Nessuna configurazione richiesta; il pulsante "Controlla ora" avvia
-subito una nuova verifica.
+subito una nuova verifica. Su mobile (modalità narrow) in alto a
+sinistra compare il pulsante menu per riaprire la barra laterale e
+cambiare schermata.
 
 È inclusa anche una card Lovelace di riepilogo:
 
