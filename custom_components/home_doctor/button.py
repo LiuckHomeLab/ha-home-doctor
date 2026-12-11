@@ -30,7 +30,7 @@ async def async_setup_entry(
 class _HomeDoctorButton(
     CoordinatorEntity[HomeDoctorCoordinator], ButtonEntity
 ):
-    _attr_has_entity_name = False
+    _attr_has_entity_name = True
 
     def __init__(
         self, coordinator: HomeDoctorCoordinator, entry: ConfigEntry, suffix: str
@@ -49,12 +49,12 @@ class _HomeDoctorButton(
 class ControlloOraButton(_HomeDoctorButton):
     """Esegue subito un controllo, senza aspettare il refresh periodico."""
 
-    _attr_name = "Esegui controllo ora"
+    _attr_name = "Controllo ora"
     _attr_icon = "mdi:stethoscope"
 
     @property
     def suggested_object_id(self) -> str:
-        return "home_doctor_controllo_ora"
+        return "controllo_ora"
 
     def __init__(
         self, coordinator: HomeDoctorCoordinator, entry: ConfigEntry
@@ -68,12 +68,12 @@ class ControlloOraButton(_HomeDoctorButton):
 class NotificaProvaButton(_HomeDoctorButton):
     """Invia ai destinatari configurati il riepilogo dei problemi attuali."""
 
-    _attr_name = "Invia notifica di prova"
+    _attr_name = "Notifica di prova"
     _attr_icon = "mdi:bell-ring-outline"
 
     @property
     def suggested_object_id(self) -> str:
-        return "home_doctor_notifica_prova"
+        return "notifica_prova"
 
     def __init__(
         self, coordinator: HomeDoctorCoordinator, entry: ConfigEntry
