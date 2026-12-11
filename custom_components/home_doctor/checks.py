@@ -237,7 +237,9 @@ def detect_problems(
             continue
 
         # --- batterie scariche ---
-        if attrs.get("device_class") == "battery":
+        # I telefoni (mobile_app) si ricaricano ogni giorno: non sono
+        # un problema da segnalare.
+        if attrs.get("device_class") == "battery" and state.get("platform") != "mobile_app":
             if entity_id.startswith("binary_sensor.") and valore == "on":
                 problems.append(
                     _problema(
@@ -781,6 +783,8 @@ def update_battery_history(
     for state in states:
         attrs = state.get("attributes", {})
         if attrs.get("device_class") != "battery":
+            continue
+        if state.get("platform") == "mobile_app":
             continue
         if state["entity_id"].startswith("binary_sensor."):
             continue
