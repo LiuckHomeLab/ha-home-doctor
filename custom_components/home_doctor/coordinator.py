@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+import os
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -15,7 +16,18 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from .checks import detect_problems, punteggio_salute
+from .checks import (
+    aggiorna_storico_punteggio,
+    detect_battery_drain,
+    detect_broken_references,
+    detect_integration_errors,
+    detect_pending_updates,
+    detect_problems,
+    filter_ignored,
+    punteggio_salute,
+    sort_problems,
+    update_battery_history,
+)
 from .const import (
     CONF_BATTERY_THRESHOLD,
     CONF_EXCLUDED_ENTITIES,
@@ -23,12 +35,21 @@ from .const import (
     CONF_NOTIFY_TARGETS,
     CONF_STALE_AUTOMATION_DAYS,
     CONF_UNAVAILABLE_HOURS,
+    CONF_UPDATE_DAYS,
+    CONF_WEEKLY_REPORT_DAY,
+    CONF_WEEKLY_REPORT_ENABLED,
+    CONF_WEEKLY_REPORT_TIME,
     DEFAULT_BATTERY_THRESHOLD,
     DEFAULT_REFRESH_MINUTES,
     DEFAULT_STALE_AUTOMATION_DAYS,
     DEFAULT_UNAVAILABLE_HOURS,
+    DEFAULT_UPDATE_DAYS,
+    DEFAULT_WEEKLY_REPORT_DAY,
+    DEFAULT_WEEKLY_REPORT_TIME,
     DOMAIN,
+    DOMAIN_HOURS_OPTIONS,
     build_notification,
+    build_weekly_report,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -39,8 +60,9 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Controlla periodicamente la salute della casa.
 
     Persiste in Store: first_seen (da quando un'entita' e' unavailable/
-    unknown) e le chiavi dei problemi gia' notificati, per avvisare
-    solo dei problemi nuovi.
+    unknown o un aggiornamento e' in attesa), chiavi gia' notificate,
+    problemi ignorati/posticipati, storico livelli batteria, storico
+    punteggio salute e ultimo report settimanale inviato.
     """
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -56,6 +78,10 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._first_seen: dict[str, str] = {}
         self._notified: set[str] = set()
+        self._ignored: dict[str, str | None] = {}
+        self._battery_history: dict[str, list[list[Any]]] = {}
+        self._score_history: list[dict[str, Any]] = []
+        self._last_weekly_report: str | None = None
         self._store_loaded = False
 
     def _option(self, key: str, default: Any) -> Any:
@@ -65,12 +91,40 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         stored = await self._store.async_load() or {}
         self._first_seen = stored.get("first_seen", {})
         self._notified = set(stored.get("notified", []))
+        self._ignored = stored.get("ignored", {})
+        self._battery_history = stored.get("battery_history", {})
+        self._score_history = stored.get("score_history", [])
+        self._last_weekly_report = stored.get("last_weekly_report")
         self._store_loaded = True
 
     async def _async_save_store(self) -> None:
         await self._store.async_save(
-            {"first_seen": self._first_seen, "notified": sorted(self._notified)}
+            {
+                "first_seen": self._first_seen,
+                "notified": sorted(self._notified),
+                "ignored": self._ignored,
+                "battery_history": self._battery_history,
+                "score_history": self._score_history,
+                "last_weekly_report": self._last_weekly_report,
+            }
         )
+
+    # --- problemi ignorati (servizi dal pannello) ---
+
+    async def async_ignore_problem(self, chiave: str, giorni: int) -> None:
+        """Posticipa (giorni>0) o ignora per sempre (giorni=0) un problema."""
+        if giorni and giorni > 0:
+            scadenza = dt_util.utcnow() + datetime.timedelta(days=giorni)
+            self._ignored[chiave] = scadenza.isoformat()
+        else:
+            self._ignored[chiave] = None
+        await self._async_save_store()
+        await self.async_request_refresh()
+
+    async def async_restore_problem(self, chiave: str) -> None:
+        self._ignored.pop(chiave, None)
+        await self._async_save_store()
+        await self.async_request_refresh()
 
     @callback
     def async_track_state_changes(self) -> None:
@@ -83,8 +137,6 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
             if new_state.state in ("unavailable", "unknown"):
                 chiave = f"{new_state.state}:{new_state.entity_id}"
-                # Semina da last_changed: se l'entita' era gia' offline
-                # da giorni, la durata reale non riparte da adesso.
                 inizio = new_state.last_changed or dt_util.utcnow()
                 esistente = self._first_seen.get(chiave)
                 if esistente is None or inizio.isoformat() < esistente:
@@ -101,7 +153,7 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for state in self.hass.states.async_all():
             reg_entry = entity_reg.async_get(state.entity_id)
             if reg_entry is not None and reg_entry.platform == DOMAIN:
-                continue  # non controllare noi stessi
+                continue
             device_id = reg_entry.device_id if reg_entry else None
             device_name = None
             if device_id:
@@ -122,44 +174,229 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         return states
 
+    def _known_entities(self, states: list[dict[str, Any]]) -> set[str]:
+        known = {s["entity_id"] for s in states}
+        try:
+            entity_reg = er.async_get(self.hass)
+            known |= set(entity_reg.entities.keys())
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Registry entita' non leggibile", exc_info=True)
+        return known
+
+    def _load_automation_configs_sync(self) -> list[dict[str, Any]]:
+        """Legge automations.yaml (automazioni da UI/YAML standard).
+
+        Le automazioni definite in package non sono in questo file e
+        restano escluse dal controllo riferimenti (limite dichiarato).
+        """
+        path = self.hass.config.path("automations.yaml")
+        if not os.path.exists(path):
+            return []
+        try:
+            from homeassistant.util.yaml import load_yaml
+
+            data = load_yaml(path)
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("automations.yaml non leggibile", exc_info=True)
+            return []
+        if not isinstance(data, list):
+            return []
+        return [c for c in data if isinstance(c, dict)]
+
+    async def _collect_automations(
+        self, states: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Config automazioni abbinate alle entita' automation.*."""
+        configs = await self.hass.async_add_executor_job(
+            self._load_automation_configs_sync
+        )
+        per_id = {
+            str(c["id"]): c for c in configs if c.get("id") is not None
+        }
+        automations: list[dict[str, Any]] = []
+        visti_id: set[str] = set()
+        for state in states:
+            if not state["entity_id"].startswith("automation."):
+                continue
+            if state.get("attributes", {}).get("restored"):
+                continue
+            automation_id = state.get("attributes", {}).get("id")
+            config = per_id.get(str(automation_id)) if automation_id else None
+            if config is None:
+                continue
+            visti_id.add(str(automation_id))
+            automations.append(
+                {
+                    "entity_id": state["entity_id"],
+                    "nome": state["attributes"].get("friendly_name")
+                    or config.get("alias")
+                    or state["entity_id"],
+                    "automation_id": str(automation_id),
+                    "config": config,
+                }
+            )
+        # Config senza entita' abbinata (id non esposto): controllale
+        # comunque, senza entity_id.
+        for automation_id, config in per_id.items():
+            if automation_id not in visti_id:
+                automations.append(
+                    {
+                        "entity_id": "",
+                        "nome": config.get("alias") or f"Automazione {automation_id}",
+                        "automation_id": automation_id,
+                        "config": config,
+                    }
+                )
+        return automations
+
+    def _collect_config_entries(self) -> list[dict[str, Any]]:
+        entries: list[dict[str, Any]] = []
+        for entry in self.hass.config_entries.async_entries():
+            if entry.domain == DOMAIN:
+                continue
+            entries.append(
+                {
+                    "domain": entry.domain,
+                    "title": entry.title,
+                    "entry_id": entry.entry_id,
+                    "state": getattr(entry.state, "name", str(entry.state)),
+                    "disabled": entry.disabled_by is not None,
+                }
+            )
+        return entries
+
+    async def _async_notify(self, title: str, message: str) -> bool:
+        targets = self._option(CONF_NOTIFY_TARGETS, [])
+        if not targets:
+            return False
+        await self.hass.services.async_call(
+            "notify",
+            "send_message",
+            {"title": title, "message": message},
+            target={"entity_id": targets},
+            blocking=True,
+        )
+        return True
+
+    async def async_send_weekly_report(self, problemi: list[dict]) -> bool:
+        title, message = build_weekly_report(
+            problemi, punteggio_salute(problemi)
+        )
+        return await self._async_notify(title, message)
+
+    async def _maybe_weekly_report(
+        self, problemi: list[dict], now: datetime.datetime
+    ) -> None:
+        if not self._option(CONF_WEEKLY_REPORT_ENABLED, False):
+            return
+        try:
+            giorno = int(self._option(CONF_WEEKLY_REPORT_DAY, DEFAULT_WEEKLY_REPORT_DAY))
+        except (TypeError, ValueError):
+            giorno = 6
+        ora_raw = str(
+            self._option(CONF_WEEKLY_REPORT_TIME, DEFAULT_WEEKLY_REPORT_TIME)
+        )
+        try:
+            parti = [int(x) for x in ora_raw.split(":")[:2]]
+            ora, minuto = parti[0], parti[1] if len(parti) > 1 else 0
+        except (ValueError, IndexError):
+            ora, minuto = 10, 0
+        locale = dt_util.as_local(now)
+        if locale.weekday() != giorno:
+            return
+        if (locale.hour, locale.minute) < (ora, minuto):
+            return
+        settimana = f"{locale.isocalendar().year}-W{locale.isocalendar().week:02d}"
+        if self._last_weekly_report == settimana:
+            return
+        if await self.async_send_weekly_report(problemi):
+            self._last_weekly_report = settimana
+
     async def _async_update_data(self) -> dict[str, Any]:
         if not self._store_loaded:
             await self.async_load_store()
         now = dt_util.utcnow()
+        states = self._collect_states()
+        excluded = set(self._option(CONF_EXCLUDED_ENTITIES, []))
+        battery_threshold = float(
+            self._option(CONF_BATTERY_THRESHOLD, DEFAULT_BATTERY_THRESHOLD)
+        )
+        domain_hours = {
+            dominio: float(self._option(chiave, 0) or 0)
+            for chiave, dominio in DOMAIN_HOURS_OPTIONS.items()
+        }
+
         problems, self._first_seen = detect_problems(
-            self._collect_states(),
+            states,
             now,
             unavailable_hours=float(
                 self._option(CONF_UNAVAILABLE_HOURS, DEFAULT_UNAVAILABLE_HOURS)
             ),
-            battery_threshold=float(
-                self._option(CONF_BATTERY_THRESHOLD, DEFAULT_BATTERY_THRESHOLD)
-            ),
+            battery_threshold=battery_threshold,
             stale_automation_days=int(
-                self._option(
-                    CONF_STALE_AUTOMATION_DAYS, DEFAULT_STALE_AUTOMATION_DAYS
-                )
+                self._option(CONF_STALE_AUTOMATION_DAYS, DEFAULT_STALE_AUTOMATION_DAYS)
             ),
-            excluded_entities=set(self._option(CONF_EXCLUDED_ENTITIES, [])),
+            excluded_entities=excluded,
             first_seen=self._first_seen,
+            domain_hours=domain_hours,
+        )
+
+        # Aggiornamenti in attesa (usa/aggiorna first_seen).
+        update_problems, self._first_seen = detect_pending_updates(
+            states,
+            now,
+            update_days=float(self._option(CONF_UPDATE_DAYS, DEFAULT_UPDATE_DAYS)),
+            first_seen=self._first_seen,
+            excluded_entities=excluded,
+        )
+        problems += update_problems
+
+        # Batterie in calo rapido (campiona e poi valuta).
+        self._battery_history = update_battery_history(
+            self._battery_history, states, now
+        )
+        problems += detect_battery_drain(
+            states,
+            self._battery_history,
+            now,
+            battery_threshold=battery_threshold,
+            excluded_entities=excluded,
+        )
+
+        # Integrazioni in errore.
+        problems += detect_integration_errors(self._collect_config_entries())
+
+        # Riferimenti rotti nelle automazioni (best-effort: solo
+        # automazioni in automations.yaml, package esclusi).
+        try:
+            automations = await self._collect_automations(states)
+            problems += detect_broken_references(
+                automations,
+                self._known_entities(states),
+                excluded_entities=excluded,
+            )
+        except Exception:  # noqa: BLE001 - controllo opzionale
+            _LOGGER.debug("Controllo riferimenti fallito", exc_info=True)
+
+        problems = sort_problems(problems)
+        problems, ignorati, self._ignored = filter_ignored(
+            problems, self._ignored, now
+        )
+
+        punteggio = punteggio_salute(problems)
+        self._score_history = aggiorna_storico_punteggio(
+            self._score_history, punteggio, now
         )
 
         chiavi = {p["key"] for p in problems}
         nuovi = [p for p in problems if p["key"] not in self._notified]
-        # Dimentica i problemi risolti: se ricompaiono, rinotifica.
         self._notified &= chiavi
         if nuovi and self._option(CONF_NOTIFY_ENABLED, False):
-            targets = self._option(CONF_NOTIFY_TARGETS, [])
-            if targets:
-                title, message = build_notification(nuovi)
-                await self.hass.services.async_call(
-                    "notify",
-                    "send_message",
-                    {"title": title, "message": message},
-                    target={"entity_id": targets},
-                    blocking=True,
-                )
+            title, message = build_notification(nuovi)
+            if await self._async_notify(title, message):
                 self._notified |= {p["key"] for p in nuovi}
+
+        await self._maybe_weekly_report(problems, now)
         await self._async_save_store()
 
         per_tipo: dict[str, int] = {}
@@ -169,8 +406,10 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             per_gravita[p["gravita"]] = per_gravita.get(p["gravita"], 0) + 1
         return {
             "problemi": problems,
+            "problemi_ignorati": ignorati,
             "conteggi_tipo": per_tipo,
             "conteggi_gravita": per_gravita,
             "ultimo_controllo": now.isoformat(),
-            "punteggio_salute": punteggio_salute(problems),
+            "punteggio_salute": punteggio,
+            "storico_punteggio": self._score_history,
         }

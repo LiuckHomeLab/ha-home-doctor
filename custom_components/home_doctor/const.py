@@ -8,11 +8,30 @@ CONF_STALE_AUTOMATION_DAYS = "stale_automation_days"
 CONF_EXCLUDED_ENTITIES = "excluded_entities"
 CONF_NOTIFY_ENABLED = "notify_enabled"
 CONF_NOTIFY_TARGETS = "notify_targets"
+CONF_UPDATE_DAYS = "update_days"
+CONF_WEEKLY_REPORT_ENABLED = "weekly_report_enabled"
+CONF_WEEKLY_REPORT_DAY = "weekly_report_day"
+CONF_WEEKLY_REPORT_TIME = "weekly_report_time"
+# Soglie unavailable per dominio: chiave opzione -> dominio HA.
+DOMAIN_HOURS_OPTIONS = {
+    "unavailable_hours_light": "light",
+    "unavailable_hours_switch": "switch",
+    "unavailable_hours_sensor": "sensor",
+    "unavailable_hours_binary_sensor": "binary_sensor",
+    "unavailable_hours_media_player": "media_player",
+    "unavailable_hours_climate": "climate",
+    "unavailable_hours_cover": "cover",
+    "unavailable_hours_lock": "lock",
+    "unavailable_hours_camera": "camera",
+}
 
 DEFAULT_UNAVAILABLE_HOURS = 24
 DEFAULT_BATTERY_THRESHOLD = 20
 DEFAULT_STALE_AUTOMATION_DAYS = 90
 DEFAULT_REFRESH_MINUTES = 30
+DEFAULT_UPDATE_DAYS = 14
+DEFAULT_WEEKLY_REPORT_DAY = "6"  # domenica (0=lunedi')
+DEFAULT_WEEKLY_REPORT_TIME = "10:00:00"
 
 PANEL_URL_PATH = "home-doctor"
 PANEL_TITLE = "Home Doctor"
@@ -21,7 +40,7 @@ PANEL_ELEMENT = "home-doctor-panel"
 FRONTEND_URL = "/home_doctor"
 CARD_URL = "/home_doctor/home-doctor-card.js"
 PANEL_URL = "/home_doctor/home-doctor-panel.js"
-FRONTEND_VERSION = "0.2.1"
+FRONTEND_VERSION = "0.3.0"
 
 NOTIFY_TITLE = "🩺 Home Doctor"
 
@@ -33,6 +52,10 @@ TIPO_LABELS = {
     "automation_unavailable": "Automazioni non disponibili",
     "automation_never_run": "Automazioni mai scattate",
     "automation_stale": "Automazioni ferme da tempo",
+    "broken_reference": "Riferimenti rotti nelle automazioni",
+    "integration_error": "Integrazioni in errore",
+    "update_pending": "Aggiornamenti in attesa",
+    "battery_draining": "Batterie in calo rapido",
 }
 
 
@@ -42,6 +65,34 @@ def build_notification(problemi: list[dict]) -> tuple[str, str]:
         p = problemi[0]
         return NOTIFY_TITLE, f"Nuovo problema: {p['nome']} — {p['dettaglio']}"
     righe = [f"{len(problemi)} nuovi problemi rilevati:"]
+    for p in problemi[:5]:
+        righe.append(f"• {p['nome']}: {p['dettaglio']}")
+    if len(problemi) > 5:
+        righe.append(f"…e altri {len(problemi) - 5}. Apri il pannello Home Doctor.")
+    return NOTIFY_TITLE, "\n".join(righe)
+
+
+def build_weekly_report(problemi: list[dict], punteggio: int) -> tuple[str, str]:
+    """Titolo e messaggio del report settimanale."""
+    if not problemi:
+        return NOTIFY_TITLE, (
+            f"Report settimanale: punteggio salute {punteggio}/100, "
+            "nessun problema rilevato 🎉"
+        )
+    conteggi: dict[str, int] = {}
+    for p in problemi:
+        conteggi[p["gravita"]] = conteggi.get(p["gravita"], 0) + 1
+    parti = [f"{len(problemi)} problemi"]
+    if conteggi.get("alta"):
+        parti.append(f"{conteggi['alta']} urgenti")
+    if conteggi.get("media"):
+        parti.append(f"{conteggi['media']} da guardare")
+    if conteggi.get("bassa"):
+        parti.append(f"{conteggi['bassa']} lievi")
+    righe = [
+        f"Report settimanale: punteggio salute {punteggio}/100, "
+        + ", ".join(parti) + "."
+    ]
     for p in problemi[:5]:
         righe.append(f"• {p['nome']}: {p['dettaglio']}")
     if len(problemi) > 5:

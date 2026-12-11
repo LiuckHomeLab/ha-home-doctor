@@ -61,4 +61,6 @@ class ProblemiSensor(CoordinatorEntity[HomeDoctorCoordinator], SensorEntity):
             "conteggi_gravita": data.get("conteggi_gravita", {}),
             "ultimo_controllo": data.get("ultimo_controllo"),
             "punteggio_salute": data.get("punteggio_salute"),
+            "problemi_ignorati": data.get("problemi_ignorati", []),
+            "storico_punteggio": data.get("storico_punteggio", []),
         }

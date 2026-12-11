@@ -10,7 +10,20 @@
           "stale_automation_days": "Giorni prima di segnalare un'automazione ferma (0 = disattivo)",
           "excluded_entities": "Entità da ignorare",
           "notify_enabled": "Notifica i nuovi problemi",
-          "notify_targets": "Destinatari notifica"
+          "notify_targets": "Destinatari notifica",
+          "update_days": "Giorni prima di segnalare un aggiornamento in attesa (0 = disattivo)",
+          "weekly_report_enabled": "Report settimanale",
+          "weekly_report_day": "Giorno del report settimanale",
+          "weekly_report_time": "Ora del report settimanale",
+          "unavailable_hours_light": "Ore offline prima di segnalare le luci (0 = soglia generale)",
+          "unavailable_hours_switch": "Ore offline prima di segnalare gli interruttori (0 = soglia generale)",
+          "unavailable_hours_sensor": "Ore offline prima di segnalare i sensori (0 = soglia generale)",
+          "unavailable_hours_binary_sensor": "Ore offline prima di segnalare i sensori binari (0 = soglia generale)",
+          "unavailable_hours_media_player": "Ore offline prima di segnalare i lettori multimediali (0 = soglia generale)",
+          "unavailable_hours_climate": "Ore offline prima di segnalare il clima (0 = soglia generale)",
+          "unavailable_hours_cover": "Ore offline prima di segnalare tapparelle e tende (0 = soglia generale)",
+          "unavailable_hours_lock": "Ore offline prima di segnalare le serrature (0 = soglia generale)",
+          "unavailable_hours_camera": "Ore offline prima di segnalare le telecamere (0 = soglia generale)"
         }
       }
     },
@@ -32,7 +45,20 @@
           "stale_automation_days": "Giorni prima di segnalare un'automazione ferma (0 = disattivo)",
           "excluded_entities": "Entità da ignorare",
           "notify_enabled": "Notifica i nuovi problemi",
-          "notify_targets": "Destinatari notifica"
+          "notify_targets": "Destinatari notifica",
+          "update_days": "Giorni prima di segnalare un aggiornamento in attesa (0 = disattivo)",
+          "weekly_report_enabled": "Report settimanale",
+          "weekly_report_day": "Giorno del report settimanale",
+          "weekly_report_time": "Ora del report settimanale",
+          "unavailable_hours_light": "Ore offline prima di segnalare le luci (0 = soglia generale)",
+          "unavailable_hours_switch": "Ore offline prima di segnalare gli interruttori (0 = soglia generale)",
+          "unavailable_hours_sensor": "Ore offline prima di segnalare i sensori (0 = soglia generale)",
+          "unavailable_hours_binary_sensor": "Ore offline prima di segnalare i sensori binari (0 = soglia generale)",
+          "unavailable_hours_media_player": "Ore offline prima di segnalare i lettori multimediali (0 = soglia generale)",
+          "unavailable_hours_climate": "Ore offline prima di segnalare il clima (0 = soglia generale)",
+          "unavailable_hours_cover": "Ore offline prima di segnalare tapparelle e tende (0 = soglia generale)",
+          "unavailable_hours_lock": "Ore offline prima di segnalare le serrature (0 = soglia generale)",
+          "unavailable_hours_camera": "Ore offline prima di segnalare le telecamere (0 = soglia generale)"
         }
       }
     }

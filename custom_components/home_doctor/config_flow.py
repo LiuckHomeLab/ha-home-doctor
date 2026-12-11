@@ -17,11 +17,27 @@ from .const import (
     CONF_NOTIFY_TARGETS,
     CONF_STALE_AUTOMATION_DAYS,
     CONF_UNAVAILABLE_HOURS,
+    CONF_UPDATE_DAYS,
+    CONF_WEEKLY_REPORT_DAY,
+    CONF_WEEKLY_REPORT_ENABLED,
+    CONF_WEEKLY_REPORT_TIME,
     DEFAULT_BATTERY_THRESHOLD,
     DEFAULT_STALE_AUTOMATION_DAYS,
     DEFAULT_UNAVAILABLE_HOURS,
+    DEFAULT_UPDATE_DAYS,
+    DEFAULT_WEEKLY_REPORT_DAY,
+    DEFAULT_WEEKLY_REPORT_TIME,
     DOMAIN,
+    DOMAIN_HOURS_OPTIONS,
 )
+
+
+def _number(minimo, massimo, unita):
+    return selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=minimo, max=massimo, step=1, unit_of_measurement=unita
+        )
+    )
 
 
 def _schema(defaults: dict[str, Any]) -> vol.Schema:
@@ -73,14 +89,54 @@ def _schema(defaults: dict[str, Any]) -> vol.Schema:
             ): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="notify", multiple=True)
             ),
+            vol.Required(
+                CONF_UPDATE_DAYS,
+                default=defaults.get(CONF_UPDATE_DAYS, DEFAULT_UPDATE_DAYS),
+            ): _number(0, 365, "giorni"),
+            vol.Required(
+                CONF_WEEKLY_REPORT_ENABLED,
+                default=defaults.get(CONF_WEEKLY_REPORT_ENABLED, False),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_WEEKLY_REPORT_DAY,
+                default=str(
+                    defaults.get(CONF_WEEKLY_REPORT_DAY, DEFAULT_WEEKLY_REPORT_DAY)
+                ),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        selector.SelectOptionDict(value=str(i), label=nome)
+                        for i, nome in enumerate(
+                            [
+                                "Lunedì", "Martedì", "Mercoledì", "Giovedì",
+                                "Venerdì", "Sabato", "Domenica",
+                            ]
+                        )
+                    ],
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(
+                CONF_WEEKLY_REPORT_TIME,
+                default=defaults.get(
+                    CONF_WEEKLY_REPORT_TIME, DEFAULT_WEEKLY_REPORT_TIME
+                ),
+            ): selector.TimeSelector(),
+            **{
+                vol.Required(
+                    chiave, default=defaults.get(chiave, 0)
+                ): _number(0, 720, "h")
+                for chiave in DOMAIN_HOURS_OPTIONS
+            },
         }
     )
 
 
 def _validate(user_input: dict[str, Any]) -> str | None:
-    if user_input.get(CONF_NOTIFY_ENABLED) and not user_input.get(
-        CONF_NOTIFY_TARGETS
-    ):
+    if (
+        user_input.get(CONF_NOTIFY_ENABLED)
+        or user_input.get(CONF_WEEKLY_REPORT_ENABLED)
+    ) and not user_input.get(CONF_NOTIFY_TARGETS):
         return "notify_targets_required"
     return None
 
@@ -93,6 +149,17 @@ def _data(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_EXCLUDED_ENTITIES: user_input.get(CONF_EXCLUDED_ENTITIES, []),
         CONF_NOTIFY_ENABLED: user_input[CONF_NOTIFY_ENABLED],
         CONF_NOTIFY_TARGETS: user_input.get(CONF_NOTIFY_TARGETS, []),
+        CONF_UPDATE_DAYS: user_input.get(CONF_UPDATE_DAYS, DEFAULT_UPDATE_DAYS),
+        CONF_WEEKLY_REPORT_ENABLED: user_input.get(
+            CONF_WEEKLY_REPORT_ENABLED, False
+        ),
+        CONF_WEEKLY_REPORT_DAY: str(
+            user_input.get(CONF_WEEKLY_REPORT_DAY, DEFAULT_WEEKLY_REPORT_DAY)
+        ),
+        CONF_WEEKLY_REPORT_TIME: str(
+            user_input.get(CONF_WEEKLY_REPORT_TIME, DEFAULT_WEEKLY_REPORT_TIME)
+        ),
+        **{chiave: user_input.get(chiave, 0) for chiave in DOMAIN_HOURS_OPTIONS},
     }
 
 

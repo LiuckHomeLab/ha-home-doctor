@@ -150,6 +150,132 @@ def main():
     assert "automation_never_run" not in tipi4
     assert "automation_stale" not in tipi4
 
+    # --- soglie per dominio: luce segnalata dopo 2h, TV dopo 72h ---
+    stati_dominio = [
+        state("light.cucina", "unavailable", {},
+              last_changed=NOW - datetime.timedelta(hours=3)),
+        state("media_player.tv", "unavailable", {},
+              last_changed=NOW - datetime.timedelta(hours=30)),
+    ]
+    probs_dom, _ = checks.detect_problems(
+        stati_dominio, NOW,
+        domain_hours={"light": 2, "media_player": 72},
+    )
+    assert {p["key"] for p in probs_dom} == {"unavailable:light.cucina"}
+
+    # --- riferimenti rotti ---
+    automazioni = [
+        {"entity_id": "automation.albero", "nome": "Albero",
+         "automation_id": "111",
+         "config": {"trigger": [{"platform": "sun", "event": "sunset"}],
+                    "action": [{"service": "switch.turn_on",
+                                "target": {"entity_id": "switch.albero"}},
+                               {"service": "notify.mobile_app_TUO_TELEFONO",
+                                "data": {"message": "ciao"}}]}},
+        {"entity_id": "automation.sana", "nome": "Sana",
+         "automation_id": "222",
+         "config": {"trigger": [{"platform": "state",
+                                 "entity_id": "light.salotto"}],
+                    "condition": [{"condition": "template",
+                                   "value_template":
+                                   "{{ states('sensor.temperatura')|float > 20 }}"}],
+                    "action": [{"service": "light.turn_on",
+                                "target": {"entity_id": ["light.salotto"]}}]}},
+    ]
+    note = {"light.salotto", "sensor.temperatura", "automation.albero",
+            "automation.sana"}
+    rotti = checks.detect_broken_references(automazioni, note)
+    assert len(rotti) == 1 and rotti[0]["entity_id"] == "automation.albero"
+    assert "switch.albero" in rotti[0]["dettaglio"]
+    assert "TUO_TELEFONO" in rotti[0]["dettaglio"]
+    assert rotti[0]["gravita"] == "alta"
+    assert rotti[0]["automation_id"] == "111"
+
+    # --- integrazioni in errore ---
+    errori = checks.detect_integration_errors([
+        {"domain": "tuya", "title": "Tuya", "entry_id": "a",
+         "state": "SETUP_ERROR", "disabled": False},
+        {"domain": "blink", "title": "Blink", "entry_id": "b",
+         "state": "setup_retry", "disabled": False},
+        {"domain": "hue", "title": "Hue", "entry_id": "c",
+         "state": "loaded", "disabled": False},
+        {"domain": "vecchia", "title": "Vecchia", "entry_id": "d",
+         "state": "setup_error", "disabled": True},
+    ])
+    assert len(errori) == 2
+    assert errori[0]["gravita"] == "alta" and errori[1]["gravita"] == "media"
+
+    # --- aggiornamenti in attesa ---
+    stati_update = [
+        state("update.core", "on", {"latest_version": "2026.12.2"},
+              days_ago=20),
+        state("update.recente", "on", {}, days_ago=2),
+        state("update.ok", "off", {}, days_ago=60),
+    ]
+    upd, fs_upd = checks.detect_pending_updates(stati_update, NOW, update_days=14)
+    assert [p["key"] for p in upd] == ["update:update.core"]
+    assert "2026.12.2" in upd[0]["dettaglio"]
+    assert "update:update.recente" in fs_upd  # tracciato, non segnalato
+    upd_off, fs_off = checks.detect_pending_updates(
+        stati_update, NOW, update_days=0, first_seen=fs_upd)
+    assert upd_off == [] and not any(k.startswith("update:") for k in fs_off)
+
+    # --- batterie in calo rapido ---
+    storico = {
+        # 90 -> 55 in 14 giorni: -2.5/giorno, restano ~22 giorni
+        "sensor.serratura_battery": [["2026-11-27", 90], ["2026-12-11", 55]],
+        # calo lento: restano mesi
+        "sensor.lento_battery": [["2026-11-27", 95], ["2026-12-11", 90]],
+        # gia' sotto soglia: non duplicare
+        "sensor.scarica_battery": [["2026-11-27", 60], ["2026-12-11", 15]],
+        # ricaricata
+        "sensor.ricaricata_battery": [["2026-11-27", 40], ["2026-12-11", 100]],
+        # storico troppo corto
+        "sensor.nuova_battery": [["2026-12-09", 90], ["2026-12-11", 60]],
+    }
+    stati_batt = [
+        state(eid, str(c[-1][1]), {"device_class": "battery"})
+        for eid, c in storico.items()
+    ]
+    calo = checks.detect_battery_drain(stati_batt, storico, NOW)
+    assert [p["key"] for p in calo] == ["battery_draining:sensor.serratura_battery"]
+    # campionamento: max 1/giorno, potatura oltre 30 giorni
+    hist2 = checks.update_battery_history(
+        {"sensor.x_battery": [["2026-10-01", 99], ["2026-12-11", 50]]},
+        [state("sensor.x_battery", "48", {"device_class": "battery"})],
+        NOW,
+    )
+    assert hist2["sensor.x_battery"] == [["2026-12-11", 48.0]]
+
+    # --- ignorati/posticipati ---
+    base = [
+        {"key": "a", "tipo": "ghost", "nome": "A", "gravita": "bassa"},
+        {"key": "b", "tipo": "ghost", "nome": "B", "gravita": "bassa"},
+        {"key": "c", "tipo": "ghost", "nome": "C", "gravita": "bassa"},
+    ]
+    attivi, ignorati, rimasti = checks.filter_ignored(
+        base,
+        {"a": (NOW + datetime.timedelta(days=30)).isoformat(),
+         "b": None,
+         "c": (NOW - datetime.timedelta(days=1)).isoformat()},
+        NOW,
+    )
+    assert [p["key"] for p in attivi] == ["c"]  # posticipazione scaduta
+    assert {p["key"] for p in ignorati} == {"a", "b"}
+    assert "c" not in rimasti and rimasti["b"] is None
+
+    # --- storico punteggio ---
+    storia = checks.aggiorna_storico_punteggio(
+        [{"data": "2026-08-01", "punteggio": 50},
+         {"data": "2026-12-10", "punteggio": 80}],
+        76, NOW,
+    )
+    assert storia == [{"data": "2026-12-10", "punteggio": 80},
+                      {"data": "2026-12-11", "punteggio": 76}]
+    storia2 = checks.aggiorna_storico_punteggio(storia, 90, NOW)
+    assert storia2[-1] == {"data": "2026-12-11", "punteggio": 90}
+    assert len(storia2) == 2
+
     print(f"OK: {len(problems)} problemi rilevati come atteso")
     for p in problems:
         print(f" - [{p['gravita']}] {p['tipo']}: {p['nome']} — {p['dettaglio']}")

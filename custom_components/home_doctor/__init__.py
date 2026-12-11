@@ -7,7 +7,7 @@ import os
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import config_validation as cv
 
 from .const import (
@@ -70,8 +70,37 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
         _LOGGER.exception("Registrazione frontend Home Doctor fallita")
 
 
+def _coordinator(hass: HomeAssistant) -> HomeDoctorCoordinator | None:
+    coordinators = list(hass.data.get(DOMAIN, {}).values())
+    return coordinators[0] if coordinators else None
+
+
+async def _async_ignora_problema(hass: HomeAssistant, call: ServiceCall) -> None:
+    coordinator = _coordinator(hass)
+    if coordinator is not None:
+        await coordinator.async_ignore_problem(
+            str(call.data.get("chiave", "")), int(call.data.get("giorni", 30))
+        )
+
+
+async def _async_ripristina_problema(
+    hass: HomeAssistant, call: ServiceCall
+) -> None:
+    coordinator = _coordinator(hass)
+    if coordinator is not None:
+        await coordinator.async_restore_problem(str(call.data.get("chiave", "")))
+
+
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await _async_register_frontend(hass)
+    async def _ignora(call: ServiceCall) -> None:
+        await _async_ignora_problema(hass, call)
+
+    async def _ripristina(call: ServiceCall) -> None:
+        await _async_ripristina_problema(hass, call)
+
+    hass.services.async_register(DOMAIN, "ignora_problema", _ignora)
+    hass.services.async_register(DOMAIN, "ripristina_problema", _ripristina)
     return True
 
 

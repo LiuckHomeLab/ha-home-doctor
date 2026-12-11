@@ -1,9 +1,11 @@
-// Home Doctor Panel v0.2.1 — pannello sidebar incluso nell'integrazione.
-// Punteggio salute casa, card per categoria cliccabili, filtri per
-// gravità, ricerca, problemi come card leggibili raggruppate per tipo.
-// Legge i problemi dal sensore dell'integrazione (attributo "problemi"),
-// trovato per nome predefinito, suffisso o attributi; si aggiorna a
-// ogni cambio senza perdere filtri, ricerca o sezioni aperte/chiuse.
+// Home Doctor Panel v0.3.0 — pannello sidebar incluso nell'integrazione.
+// Punteggio salute casa con storico, card per categoria cliccabili,
+// filtri per gravità, ricerca, problemi come card raggruppate per tipo,
+// azioni rapide (apri entità/automazione, disattiva) e problemi ignorati.
+// Legge i problemi dal sensore dell'integrazione (attributi "problemi",
+// "problemi_ignorati", "storico_punteggio"), trovato per nome predefinito,
+// suffisso o attributi; si aggiorna a ogni cambio senza perdere filtri,
+// ricerca o sezioni aperte/chiuse.
 
 const CATEGORIE = [
   {
@@ -18,7 +20,7 @@ const CATEGORIE = [
     label: "Batterie",
     icon: "mdi:battery-alert-variant-outline",
     color: "var(--warning-color, #ffa600)",
-    tipi: ["battery_low"],
+    tipi: ["battery_low", "battery_draining"],
   },
   {
     id: "automazioni",
@@ -27,9 +29,17 @@ const CATEGORIE = [
     color: "var(--info-color, #039be5)",
     tipi: [
       "automation_unavailable",
+      "broken_reference",
       "automation_never_run",
       "automation_stale",
     ],
+  },
+  {
+    id: "sistema",
+    label: "Sistema",
+    icon: "mdi:cog-outline",
+    color: "var(--primary-color, #03a9f4)",
+    tipi: ["integration_error", "update_pending"],
   },
   {
     id: "fantasmi",
@@ -58,11 +68,23 @@ const TIPI = {
     icon: "mdi:battery-alert-variant-outline",
     suggerimento: "Sostituisci o ricarica la batteria prima che il dispositivo si spenga.",
   },
+  battery_draining: {
+    label: "Batterie in calo rapido",
+    icon: "mdi:battery-minus-outline",
+    suggerimento:
+      "La carica sta scendendo più in fretta del solito: tieni d'occhio il dispositivo e prepara una batteria di ricambio.",
+  },
   automation_unavailable: {
     label: "Automazioni non disponibili",
     icon: "mdi:robot-off-outline",
     suggerimento:
       "L'automazione non può scattare: ricaricala da Impostazioni → Automazioni o controlla gli errori nei registri.",
+  },
+  broken_reference: {
+    label: "Riferimenti rotti nelle automazioni",
+    icon: "mdi:link-variant-off",
+    suggerimento:
+      "L'automazione punta a entità che non esistono più: aprila e correggi o rimuovi i riferimenti rotti.",
   },
   automation_never_run: {
     label: "Automazioni mai scattate",
@@ -75,6 +97,18 @@ const TIPI = {
     icon: "mdi:robot-confused-outline",
     suggerimento:
       "Se è stagionale (es. irrigazione in inverno) puoi escluderla; altrimenti controlla perché non scatta più.",
+  },
+  integration_error: {
+    label: "Integrazioni in errore",
+    icon: "mdi:alert-decagram-outline",
+    suggerimento:
+      "L'integrazione non si è caricata correttamente: controlla i registri e prova a ricaricarla da Impostazioni → Dispositivi e servizi.",
+  },
+  update_pending: {
+    label: "Aggiornamenti in attesa",
+    icon: "mdi:update",
+    suggerimento:
+      "C'è un aggiornamento pronto: installalo quando hai un momento, leggendo prima le note di rilascio.",
   },
   ghost: {
     label: "Entità fantasma",
@@ -139,6 +173,27 @@ function daQuando(iso) {
   return `da ${Math.round(giorni / 30)} mesi`;
 }
 
+function dataBreve(iso) {
+  // Accetta "YYYY-MM-DD" (storico) o timestamp ISO completo.
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(String(iso))
+    ? new Date(`${iso}T12:00:00`)
+    : new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("it-IT", { day: "numeric", month: "short" });
+}
+
+function dataLunga(iso) {
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(String(iso))
+    ? new Date(`${iso}T12:00:00`)
+    : new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("it-IT", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
 class HomeDoctorPanel extends HTMLElement {
   constructor() {
     super();
@@ -148,6 +203,12 @@ class HomeDoctorPanel extends HTMLElement {
     this._ricerca = "";
     this._chiuse = new Set(); // tipi collassati dall'utente
     this._aperte = new Set(); // tipi aperti dall'utente (override default)
+    this._ignoratiAperti = false; // sezione Ignorati chiusa di default
+    this._inCorso = new Map(); // key -> {testo, azione, entityId, timer}
+    this._confermaDisattiva = null; // key in attesa di conferma
+    this._timerConferma = null;
+    this._avviso = "";
+    this._timerAvviso = null;
     this._signature = "";
     this._built = false;
   }
@@ -280,11 +341,20 @@ class HomeDoctorPanel extends HTMLElement {
     this._buildMenu();
 
     this.shadowRoot.addEventListener("click", (ev) => {
+      const azione = ev.target.closest("[data-azione]");
+      if (azione) {
+        this._gestisciAzione(azione);
+        return;
+      }
+      if (ev.target.closest("[data-ignorati]")) {
+        this._ignoratiAperti = !this._ignoratiAperti;
+        this._update();
+        return;
+      }
       const cat = ev.target.closest("[data-categoria]");
       if (cat) {
         const id = cat.dataset.categoria;
         this._categoria = this._categoria === id ? null : id;
-        this._signature = "";
         this._update();
         return;
       }
@@ -292,7 +362,6 @@ class HomeDoctorPanel extends HTMLElement {
       if (grav) {
         const id = grav.dataset.gravita;
         this._gravita = id === "tutte" || this._gravita === id ? null : id;
-        this._signature = "";
         this._update();
         return;
       }
@@ -306,7 +375,6 @@ class HomeDoctorPanel extends HTMLElement {
           this._aperte.add(tipo);
           this._chiuse.delete(tipo);
         }
-        this._signature = "";
         this._update();
         return;
       }
@@ -316,7 +384,6 @@ class HomeDoctorPanel extends HTMLElement {
         this._ricerca = "";
         const input = this.shadowRoot.querySelector("#ricerca");
         if (input) input.value = "";
-        this._signature = "";
         this._update();
         return;
       }
@@ -331,9 +398,133 @@ class HomeDoctorPanel extends HTMLElement {
     this.shadowRoot.addEventListener("input", (ev) => {
       if (ev.target.id === "ricerca") {
         this._ricerca = ev.target.value.trim().toLowerCase();
-        this._renderContenuto(this._problemi || []);
+        this._renderContenuto();
       }
     });
+  }
+
+  // --- Azioni sulle card -------------------------------------------------
+
+  _gestisciAzione(btn) {
+    const { azione, key, entity, automationId, giorni } = btn.dataset;
+    if (azione === "apri-entita" && entity) {
+      this.dispatchEvent(
+        new CustomEvent("hass-more-info", {
+          detail: { entityId: entity },
+          bubbles: true,
+          composed: true,
+        })
+      );
+    } else if (azione === "apri-automazione") {
+      if (automationId) {
+        history.pushState(
+          null,
+          "",
+          `/config/automation/edit/${encodeURIComponent(automationId)}`
+        );
+        window.dispatchEvent(new Event("location-changed"));
+      } else if (entity) {
+        this.dispatchEvent(
+          new CustomEvent("hass-more-info", {
+            detail: { entityId: entity },
+            bubbles: true,
+            composed: true,
+          })
+        );
+      }
+    } else if (azione === "ignora" && key) {
+      this._chiamaServizio(
+        key,
+        "ignora",
+        "Ignorato…",
+        "home_doctor",
+        "ignora_problema",
+        { chiave: key, giorni: Number(giorni) || 0 },
+        "Non è stato possibile ignorare il problema."
+      );
+    } else if (azione === "ripristina" && key) {
+      this._chiamaServizio(
+        key,
+        "ripristina",
+        "Ripristino…",
+        "home_doctor",
+        "ripristina_problema",
+        { chiave: key },
+        "Non è stato possibile ripristinare il problema."
+      );
+    } else if (azione === "disattiva" && key && entity) {
+      if (this._confermaDisattiva !== key) {
+        // Primo click: chiede conferma inline, si resetta dopo pochi secondi.
+        this._confermaDisattiva = key;
+        clearTimeout(this._timerConferma);
+        this._timerConferma = setTimeout(() => {
+          this._confermaDisattiva = null;
+          this._update();
+        }, 4000);
+        this._update();
+        return;
+      }
+      clearTimeout(this._timerConferma);
+      this._confermaDisattiva = null;
+      this._chiamaServizio(
+        key,
+        "disattiva",
+        "Disattivo…",
+        "automation",
+        "turn_off",
+        { entity_id: entity },
+        "Non è stato possibile disattivare l'automazione.",
+        entity
+      );
+    }
+  }
+
+  _chiamaServizio(key, azione, testo, dominio, servizio, dati, errore, entityId) {
+    if (this._inCorso.has(key)) return;
+    // Lo stato "in corso" resta finché l'aggiornamento dal backend non
+    // conferma l'esito (vedi _pulisciInCorso); il timeout è una rete di
+    // sicurezza se l'aggiornamento non arriva.
+    const timer = setTimeout(() => {
+      this._inCorso.delete(key);
+      this._update();
+    }, 10000);
+    this._inCorso.set(key, { testo, azione, entityId, timer });
+    this._update();
+    Promise.resolve(this._hass.callService(dominio, servizio, dati)).catch(
+      () => {
+        clearTimeout(timer);
+        this._inCorso.delete(key);
+        this._mostraAvviso(errore);
+        this._update();
+      }
+    );
+  }
+
+  _mostraAvviso(testo) {
+    this._avviso = testo;
+    clearTimeout(this._timerAvviso);
+    this._timerAvviso = setTimeout(() => {
+      this._avviso = "";
+      this._update();
+    }, 6000);
+  }
+
+  // Rimuove gli stati "in corso" ormai confermati dai nuovi dati.
+  _pulisciInCorso(problemi, ignorati) {
+    if (!this._inCorso.size) return;
+    const chiaviProblemi = new Set(problemi.map((p) => p.key));
+    const chiaviIgnorati = new Set(ignorati.map((p) => p.key));
+    for (const [key, stato] of [...this._inCorso]) {
+      const confermato =
+        (stato.azione === "ignora" && chiaviIgnorati.has(key)) ||
+        (stato.azione === "ripristina" && chiaviProblemi.has(key)) ||
+        (stato.azione === "disattiva" &&
+          this._hass?.states?.[stato.entityId]?.state === "off");
+      if (confermato) {
+        clearTimeout(stato.timer);
+        this._inCorso.delete(key);
+      }
+    }
   }
 
   _sezioneAperta(tipo) {
@@ -354,9 +545,9 @@ class HomeDoctorPanel extends HTMLElement {
       if (cat && !cat.tipi.includes(p.tipo)) return false;
       if (this._gravita && p.gravita !== this._gravita) return false;
       if (this._ricerca) {
-        const testo = `${p.nome} ${p.entity_id} ${(p.entita || []).join(" ")} ${
-          p.dettaglio || ""
-        }`.toLowerCase();
+        const testo = `${p.nome} ${p.entity_id} ${p.dispositivo || ""} ${(
+          p.entita || []
+        ).join(" ")} ${p.dettaglio || ""}`.toLowerCase();
         if (!testo.includes(this._ricerca)) return false;
       }
       return true;
@@ -368,23 +559,97 @@ class HomeDoctorPanel extends HTMLElement {
     if (!this._built) this._build();
     const sensor = this._sensor();
     const problemi = sensor?.attributes?.problemi || [];
+    const ignorati = sensor?.attributes?.problemi_ignorati || [];
+    const storico = sensor?.attributes?.storico_punteggio || [];
     this._problemi = problemi;
+    this._ignorati = ignorati;
+    this._pulisciInCorso(problemi, ignorati);
     const signature = JSON.stringify([
       sensor?.entity_id,
       problemi,
+      ignorati,
+      storico,
+      sensor?.attributes?.punteggio_salute,
       sensor?.attributes?.ultimo_controllo,
       this._categoria,
       this._gravita,
+      [...this._chiuse],
+      [...this._aperte],
+      this._ignoratiAperti,
+      [...this._inCorso.keys()],
+      this._confermaDisattiva,
+      this._avviso,
+      // Gli stati delle automazioni decidono se mostrare "Disattiva".
+      problemi
+        .filter((p) => p.entity_id?.startsWith("automation."))
+        .map((p) => this._hass.states?.[p.entity_id]?.state),
     ]);
     if (signature === this._signature) return;
     this._signature = signature;
-    this._renderHero(sensor, problemi);
+    this._renderHero(sensor, problemi, storico);
     this._renderCategorie(problemi);
     this._renderToolbar(problemi);
-    this._renderContenuto(problemi);
+    this._renderContenuto();
   }
 
-  _renderHero(sensor, problemi) {
+  _graficoStorico(storico, colore) {
+    const punti = (Array.isArray(storico) ? storico : [])
+      .filter((s) => s && Number.isFinite(Number(s.punteggio)) && s.data)
+      .sort((a, b) => String(a.data).localeCompare(String(b.data)))
+      .slice(-30);
+    if (punti.length < 2) {
+      return `
+        <div class="storico">
+          <div class="storico-titolo">Storico punteggio</div>
+          <p class="storico-vuoto">Lo storico si costruisce giorno dopo giorno</p>
+        </div>`;
+    }
+    const W = 260;
+    const H = 64;
+    const PAD = 6;
+    const valori = punti.map((s) => Number(s.punteggio));
+    let min = Math.min(...valori);
+    let max = Math.max(...valori);
+    if (max - min < 10) {
+      min = Math.max(0, min - 5);
+      max = Math.min(100, max + 5);
+    }
+    const x = (i) => PAD + (i / (punti.length - 1)) * (W - 2 * PAD);
+    const y = (v) => H - PAD - ((v - min) / (max - min)) * (H - 2 * PAD);
+    const coords = punti.map((s, i) => [x(i), y(Number(s.punteggio))]);
+    const linea = coords.map(([cx, cy]) => `${cx.toFixed(1)},${cy.toFixed(1)}`).join(" ");
+    const area = `${PAD},${H - 1} ${linea} ${(W - PAD).toFixed(1)},${H - 1}`;
+    const cerchi = punti
+      .map((s, i) => {
+        const [cx, cy] = coords[i];
+        const ultimo = i === punti.length - 1;
+        return `
+          <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="8"
+            fill="transparent"><title>${escapeHtml(dataLunga(s.data))}: ${Number(s.punteggio)}</title></circle>
+          ${ultimo ? `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.2" fill="${colore}"></circle>` : ""}`;
+      })
+      .join("");
+    const primo = punti[0];
+    const ultimoPunto = punti[punti.length - 1];
+    return `
+      <div class="storico">
+        <div class="storico-titolo">Storico punteggio · ultimi ${punti.length} giorni</div>
+        <svg viewBox="0 0 ${W} ${H}" role="img"
+          aria-label="Andamento punteggio salute: da ${Number(primo.punteggio)} a ${Number(ultimoPunto.punteggio)}, minimo ${Math.min(...valori)}, massimo ${Math.max(...valori)}">
+          <polygon points="${area}" fill="${colore}" opacity="0.14"></polygon>
+          <polyline points="${linea}" fill="none" stroke="${colore}"
+            stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></polyline>
+          ${cerchi}
+        </svg>
+        <div class="storico-date">
+          <span>${escapeHtml(dataBreve(primo.data))} · ${Number(primo.punteggio)}</span>
+          <span>min ${Math.min(...valori)} · max ${Math.max(...valori)}</span>
+          <span>${escapeHtml(dataBreve(ultimoPunto.data))} · ${Number(ultimoPunto.punteggio)}</span>
+        </div>
+      </div>`;
+  }
+
+  _renderHero(sensor, problemi, storico) {
     const el = this.shadowRoot.querySelector("#hero");
     if (!sensor) {
       el.innerHTML = `
@@ -437,6 +702,7 @@ class HomeDoctorPanel extends HTMLElement {
         <p class="frase" style="color:${colore}">${fraseSalute(punteggio, problemi.length)}</p>
         <p class="sub">${escapeHtml(riepilogo)}${ultimoTxt ? ` · ${escapeHtml(ultimoTxt)}` : ""}</p>
       </div>
+      ${this._graficoStorico(storico, colore)}
       <button class="controllo" data-controllo>
         <ha-icon icon="mdi:refresh"></ha-icon><span>Controlla ora</span>
       </button>`;
@@ -485,7 +751,67 @@ class HomeDoctorPanel extends HTMLElement {
       </label>`;
   }
 
-  _cardProblema(p) {
+  _azioniCard(p, ignorato) {
+    const inCorso = this._inCorso.get(p.key);
+    const parti = [];
+    const entitaEsiste =
+      p.entity_id && this._hass?.states?.[p.entity_id] !== undefined;
+    const isAutomazione = p.entity_id?.startsWith("automation.");
+    if (isAutomazione) {
+      parti.push(`
+        <button class="azione" data-azione="apri-automazione"
+          data-entity="${escapeHtml(p.entity_id)}"
+          ${p.automation_id ? `data-automation-id="${escapeHtml(p.automation_id)}"` : ""}>
+          <ha-icon icon="mdi:robot-outline"></ha-icon>Apri automazione
+        </button>`);
+    }
+    if (entitaEsiste) {
+      parti.push(`
+        <button class="azione" data-azione="apri-entita"
+          data-entity="${escapeHtml(p.entity_id)}">
+          <ha-icon icon="mdi:open-in-new"></ha-icon>Apri entità
+        </button>`);
+    }
+    if (inCorso) {
+      parti.push(
+        `<span class="azione-stato" role="status"><ha-icon icon="mdi:progress-clock"></ha-icon>${escapeHtml(inCorso.testo)}</span>`
+      );
+    } else if (ignorato) {
+      parti.push(`
+        <button class="azione primaria" data-azione="ripristina"
+          data-key="${escapeHtml(p.key)}">
+          <ha-icon icon="mdi:eye-outline"></ha-icon>Ripristina
+        </button>`);
+    } else {
+      if (
+        isAutomazione &&
+        this._hass?.states?.[p.entity_id]?.state !== "off"
+      ) {
+        const conferma = this._confermaDisattiva === p.key;
+        parti.push(`
+          <button class="azione ${conferma ? "conferma" : ""}"
+            data-azione="disattiva" data-key="${escapeHtml(p.key)}"
+            data-entity="${escapeHtml(p.entity_id)}"
+            aria-label="${conferma ? "Conferma disattivazione" : "Disattiva automazione"}">
+            <ha-icon icon="mdi:power"></ha-icon>${conferma ? "Confermi?" : "Disattiva"}
+          </button>`);
+      }
+      parti.push(`
+        <button class="azione" data-azione="ignora" data-giorni="30"
+          data-key="${escapeHtml(p.key)}">
+          <ha-icon icon="mdi:eye-off-outline"></ha-icon>Ignora 30 giorni
+        </button>
+        <button class="azione" data-azione="ignora" data-giorni="0"
+          data-key="${escapeHtml(p.key)}">
+          <ha-icon icon="mdi:eye-off-outline"></ha-icon>Ignora sempre
+        </button>`);
+    }
+    return parti.length
+      ? `<div class="card-actions">${parti.join("")}</div>`
+      : "";
+  }
+
+  _cardProblema(p, ignorato = false) {
     const tipo = TIPI[p.tipo] || { label: p.tipo, icon: "mdi:alert-circle-outline", suggerimento: "" };
     const grav = GRAVITA[p.gravita] || GRAVITA.bassa;
     const quando = daQuando(p.da_quando);
@@ -497,34 +823,75 @@ class HomeDoctorPanel extends HTMLElement {
              <div>${entita.map((e) => `<code>${escapeHtml(e)}</code>`).join("")}</div>
            </details>`
         : `<code class="entity">${escapeHtml(p.entity_id)}</code>`;
+    const ignoratoTxt = ignorato
+      ? p.ignorato_fino
+        ? `Ignorato fino al ${dataLunga(p.ignorato_fino)}`
+        : "Ignorato per sempre"
+      : "";
+    const coloreBordo = ignorato
+      ? "var(--disabled-text-color, #9e9e9e)"
+      : grav.color;
     return `
-      <article class="card" style="--grav:${grav.color}">
+      <article class="card ${ignorato ? "ignorata" : ""}" style="--grav:${coloreBordo}">
         <div class="card-head">
           <span class="card-icon"><ha-icon icon="${tipo.icon}"></ha-icon></span>
           <h3>${escapeHtml(p.nome)}</h3>
-          <span class="badge">${grav.label}</span>
+          <span class="badge">${ignorato ? "Ignorato" : grav.label}</span>
         </div>
         <p class="detail">${escapeHtml(p.dettaglio)}</p>
         ${
-          tipo.suggerimento
+          !ignorato && tipo.suggerimento
             ? `<p class="tip"><ha-icon icon="mdi:lightbulb-outline"></ha-icon><span>${escapeHtml(tipo.suggerimento)}</span></p>`
+            : ""
+        }
+        ${
+          ignoratoTxt
+            ? `<p class="ignorato-fino"><ha-icon icon="mdi:eye-off-outline"></ha-icon>${escapeHtml(ignoratoTxt)}</p>`
             : ""
         }
         <div class="card-foot">
           ${elencoEntita}
           ${quando ? `<span class="quando"><ha-icon icon="mdi:clock-outline"></ha-icon>${quando}</span>` : ""}
         </div>
+        ${this._azioniCard(p, ignorato)}
       </article>`;
   }
 
-  _renderContenuto(problemi) {
+  _sezioneIgnorati() {
+    const ignorati = this._ignorati || [];
+    if (!ignorati.length) return "";
+    const aperta = this._ignoratiAperti;
+    return `
+      <section class="sezione sezione-ignorati">
+        <button class="sezione-head" data-ignorati aria-expanded="${aperta}">
+          <ha-icon icon="mdi:eye-off-outline"></ha-icon>
+          <span class="sezione-label">Ignorati</span>
+          <span class="count neutro">${ignorati.length}</span>
+          <ha-icon class="chevron ${aperta ? "su" : ""}" icon="mdi:chevron-down"></ha-icon>
+        </button>
+        ${
+          aperta
+            ? `<p class="ignorati-nota">Questi problemi non contano nel punteggio finché restano ignorati.</p>
+               <div class="grid">${ignorati.map((p) => this._cardProblema(p, true)).join("")}</div>`
+            : ""
+        }
+      </section>`;
+  }
+
+  _renderContenuto() {
     const el = this.shadowRoot.querySelector("#contenuto");
+    if (!el) return;
     if (!this._sensor()) {
       el.innerHTML = "";
       return;
     }
+    const problemi = this._problemi || [];
+    const avviso = this._avviso
+      ? `<div class="avviso" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${escapeHtml(this._avviso)}</div>`
+      : "";
+    let corpo;
     if (!problemi.length) {
-      el.innerHTML = `
+      corpo = `
         <div class="empty">
           <span class="empty-icon"><ha-icon icon="mdi:check-circle-outline"></ha-icon></span>
           <h2>Tutto a posto</h2>
@@ -532,41 +899,46 @@ class HomeDoctorPanel extends HTMLElement {
              cariche e automazioni in forma. Il dottore torna a controllare
              tra poco.</p>
         </div>`;
-      return;
+    } else {
+      const filtrati = this._filtrati(problemi);
+      if (!filtrati.length) {
+        corpo = `
+          <div class="empty">
+            <span class="empty-icon neutral"><ha-icon icon="mdi:filter-off-outline"></ha-icon></span>
+            <h2>Nessun risultato</h2>
+            <p>Nessun problema corrisponde ai filtri attivi.</p>
+            <button class="reset" data-reset>Mostra tutti i problemi</button>
+          </div>`;
+      } else {
+        const perTipo = {};
+        for (const p of filtrati) (perTipo[p.tipo] = perTipo[p.tipo] || []).push(p);
+        const tipiPresenti = [
+          ...ORDINE_TIPI.filter((tipo) => perTipo[tipo]?.length),
+          ...Object.keys(perTipo).filter((tipo) => !TIPI[tipo]),
+        ];
+        corpo = tipiPresenti
+          .map((tipo) => {
+            const aperta = this._sezioneAperta(tipo);
+            const info = TIPI[tipo] || { label: tipo, icon: "mdi:alert-circle-outline" };
+            return `
+            <section class="sezione">
+              <button class="sezione-head" data-sezione="${escapeHtml(tipo)}" aria-expanded="${aperta}">
+                <ha-icon icon="${info.icon}"></ha-icon>
+                <span class="sezione-label">${escapeHtml(info.label)}</span>
+                <span class="count">${perTipo[tipo].length}</span>
+                <ha-icon class="chevron ${aperta ? "su" : ""}" icon="mdi:chevron-down"></ha-icon>
+              </button>
+              ${
+                aperta
+                  ? `<div class="grid">${perTipo[tipo].map((p) => this._cardProblema(p)).join("")}</div>`
+                  : ""
+              }
+            </section>`;
+          })
+          .join("");
+      }
     }
-    const filtrati = this._filtrati(problemi);
-    if (!filtrati.length) {
-      el.innerHTML = `
-        <div class="empty">
-          <span class="empty-icon neutral"><ha-icon icon="mdi:filter-off-outline"></ha-icon></span>
-          <h2>Nessun risultato</h2>
-          <p>Nessun problema corrisponde ai filtri attivi.</p>
-          <button class="reset" data-reset>Mostra tutti i problemi</button>
-        </div>`;
-      return;
-    }
-    const perTipo = {};
-    for (const p of filtrati) (perTipo[p.tipo] = perTipo[p.tipo] || []).push(p);
-    el.innerHTML = ORDINE_TIPI.filter((tipo) => perTipo[tipo]?.length)
-      .map((tipo) => {
-        const aperta = this._sezioneAperta(tipo);
-        const info = TIPI[tipo];
-        return `
-        <section class="sezione">
-          <button class="sezione-head" data-sezione="${tipo}" aria-expanded="${aperta}">
-            <ha-icon icon="${info.icon}"></ha-icon>
-            <span class="sezione-label">${info.label}</span>
-            <span class="count">${perTipo[tipo].length}</span>
-            <ha-icon class="chevron ${aperta ? "su" : ""}" icon="mdi:chevron-down"></ha-icon>
-          </button>
-          ${
-            aperta
-              ? `<div class="grid">${perTipo[tipo].map((p) => this._cardProblema(p)).join("")}</div>`
-              : ""
-          }
-        </section>`;
-      })
-      .join("");
+    el.innerHTML = avviso + corpo + this._sezioneIgnorati();
   }
 
   static _css() {
@@ -600,7 +972,7 @@ class HomeDoctorPanel extends HTMLElement {
         align-items: center; justify-content: center;
         font-size: 28px; font-weight: 700; }
       .hero-icon { --mdc-icon-size: 48px; color: var(--primary-color); }
-      .hero-texts { flex: 1 1 220px; min-width: 0; }
+      .hero-texts { flex: 1 1 200px; min-width: 0; }
       .hero h1 { margin: 0; font-size: 24px; font-weight: 700; }
       .frase { margin: 4px 0 0; font-size: 18px; font-weight: 600; }
       .sub { margin: 4px 0 0; font-size: 14px; color: var(--secondary-text-color); }
@@ -610,7 +982,17 @@ class HomeDoctorPanel extends HTMLElement {
       .controllo ha-icon { --mdc-icon-size: 18px; }
       .controllo:hover { filter: brightness(1.08); }
 
-      .categorie { display: grid; grid-template-columns: repeat(4, 1fr);
+      .storico { flex: 0 1 270px; min-width: 210px; }
+      .storico-titolo { font-size: 11.5px; font-weight: 700;
+        text-transform: uppercase; letter-spacing: .05em;
+        color: var(--secondary-text-color); margin-bottom: 4px; }
+      .storico svg { display: block; width: 100%; height: auto; }
+      .storico-date { display: flex; justify-content: space-between; gap: 8px;
+        font-size: 11.5px; color: var(--secondary-text-color); margin-top: 2px; }
+      .storico-vuoto { margin: 6px 0 0; font-size: 13px; line-height: 1.45;
+        color: var(--secondary-text-color); }
+
+      .categorie { display: grid; grid-template-columns: repeat(5, 1fr);
         gap: 12px; margin-top: 16px; }
       .cat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
         background: var(--card-background-color);
@@ -644,6 +1026,13 @@ class HomeDoctorPanel extends HTMLElement {
         color: var(--primary-text-color); font: inherit; font-size: 14px;
         width: 100%; min-width: 0; }
 
+      .avviso { display: flex; align-items: center; gap: 8px; margin-top: 16px;
+        padding: 10px 14px; border-radius: 12px; font-size: 14px; font-weight: 600;
+        color: var(--error-color, #db4437);
+        background: color-mix(in srgb, var(--error-color, #db4437) 12%, transparent);
+        border: 1px solid color-mix(in srgb, var(--error-color, #db4437) 40%, transparent); }
+      .avviso ha-icon { --mdc-icon-size: 19px; flex: 0 0 auto; }
+
       .sezione { margin-top: 22px; }
       .sezione-head { display: flex; align-items: center; gap: 10px; width: 100%;
         background: none; border: none; padding: 6px 2px; text-align: left;
@@ -653,14 +1042,19 @@ class HomeDoctorPanel extends HTMLElement {
       .count { background: var(--primary-color);
         color: var(--text-primary-color, #fff); border-radius: 12px;
         padding: 1px 10px; font-size: 13px; font-weight: 700; }
+      .count.neutro { background: var(--disabled-text-color, #9e9e9e); }
       .chevron { transition: transform .15s; }
       .chevron.su { transform: rotate(180deg); }
+      .sezione-ignorati { margin-top: 30px; }
+      .ignorati-nota { margin: 2px 2px 12px; font-size: 13px;
+        color: var(--secondary-text-color); }
 
       .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
       .card { background: var(--card-background-color);
         border: 1px solid var(--divider-color);
         border-left: 4px solid var(--grav); border-radius: 14px;
         padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+      .card.ignorata { opacity: .62; }
       .card-head { display: flex; align-items: center; gap: 10px; }
       .card-icon { display: inline-flex; border-radius: 50%; padding: 7px;
         color: var(--grav); flex: 0 0 auto; --mdc-icon-size: 20px;
@@ -675,6 +1069,9 @@ class HomeDoctorPanel extends HTMLElement {
         line-height: 1.45; color: var(--secondary-text-color); }
       .tip ha-icon { --mdc-icon-size: 17px; flex: 0 0 auto; margin-top: 1px;
         color: var(--warning-color, #ffa600); }
+      .ignorato-fino { margin: 0; display: flex; align-items: center; gap: 6px;
+        font-size: 13px; font-weight: 600; color: var(--secondary-text-color); }
+      .ignorato-fino ha-icon { --mdc-icon-size: 16px; }
       .card-foot { margin-top: auto; display: flex; flex-wrap: wrap; gap: 8px;
         align-items: center; justify-content: space-between; }
       code.entity, .entita-list code { font-size: 11.5px;
@@ -686,6 +1083,29 @@ class HomeDoctorPanel extends HTMLElement {
         color: var(--primary-color); cursor: pointer; }
       .entita-list div { display: flex; flex-direction: column; gap: 2px;
         margin-top: 6px; }
+
+      .card-actions { display: flex; flex-wrap: wrap; gap: 6px;
+        border-top: 1px solid var(--divider-color); padding-top: 10px; }
+      .azione { display: inline-flex; align-items: center; gap: 5px;
+        background: transparent; border: 1px solid var(--divider-color);
+        border-radius: 16px; padding: 5px 11px;
+        font-size: 12.5px; font-weight: 600;
+        color: var(--secondary-text-color); transition: border-color .15s, color .15s; }
+      .azione ha-icon { --mdc-icon-size: 15px; }
+      .azione:hover { border-color: var(--primary-color);
+        color: var(--primary-color); }
+      .azione.primaria { background: var(--primary-color);
+        border-color: var(--primary-color);
+        color: var(--text-primary-color, #fff); }
+      .azione.primaria:hover { color: var(--text-primary-color, #fff);
+        filter: brightness(1.08); }
+      .azione.conferma { background: var(--error-color, #db4437);
+        border-color: var(--error-color, #db4437); color: #fff; }
+      .azione.conferma:hover { color: #fff; }
+      .azione-stato { display: inline-flex; align-items: center; gap: 5px;
+        font-size: 12.5px; font-weight: 600; font-style: italic;
+        color: var(--secondary-text-color); padding: 5px 2px; }
+      .azione-stato ha-icon { --mdc-icon-size: 15px; }
 
       .empty { text-align: center; padding: 56px 20px;
         background: var(--card-background-color);
@@ -700,11 +1120,16 @@ class HomeDoctorPanel extends HTMLElement {
         color: var(--text-primary-color, #fff); border: none;
         border-radius: 20px; padding: 9px 18px; font-weight: 600; }
 
+      @media (max-width: 980px) {
+        .categorie { grid-template-columns: repeat(3, 1fr); }
+      }
       @media (max-width: 760px) {
         .page { padding: 14px 12px 32px; }
         .categorie { grid-template-columns: repeat(2, 1fr); }
+        .categorie .cat:last-child { grid-column: span 2; }
         .grid { grid-template-columns: 1fr; }
         .search { flex: 1 1 100%; }
+        .storico { flex: 1 1 100%; }
         .controllo { width: 100%; justify-content: center; }
       }
     `;

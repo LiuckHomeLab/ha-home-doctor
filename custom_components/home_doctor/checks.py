@@ -8,6 +8,7 @@ Output: lista di problemi (dict) e mappa first_seen aggiornata.
 from __future__ import annotations
 
 import datetime
+import re
 from typing import Any
 
 # Tipi di problema
@@ -18,6 +19,10 @@ TIPO_BATTERY = "battery_low"
 TIPO_AUTOMATION_UNAVAILABLE = "automation_unavailable"
 TIPO_AUTOMATION_NEVER = "automation_never_run"
 TIPO_AUTOMATION_STALE = "automation_stale"
+TIPO_BROKEN_REFERENCE = "broken_reference"
+TIPO_INTEGRATION_ERROR = "integration_error"
+TIPO_UPDATE_PENDING = "update_pending"
+TIPO_BATTERY_DRAINING = "battery_draining"
 
 GRAVITA_ALTA = "alta"
 GRAVITA_MEDIA = "media"
@@ -67,8 +72,9 @@ def _problema(
     da_quando: datetime.datetime | None = None,
     dispositivo: str | None = None,
     entita: list[str] | None = None,
+    automation_id: str | None = None,
 ) -> dict[str, Any]:
-    return {
+    problema = {
         "key": key,
         "tipo": tipo,
         "entity_id": entity_id,
@@ -79,6 +85,9 @@ def _problema(
         "dispositivo": dispositivo,
         "entita": entita or [entity_id],
     }
+    if automation_id:
+        problema["automation_id"] = str(automation_id)
+    return problema
 
 
 def detect_problems(
@@ -91,6 +100,7 @@ def detect_problems(
     excluded_entities: set[str] | None = None,
     excluded_domains: set[str] | None = None,
     first_seen: dict[str, str] | None = None,
+    domain_hours: dict[str, float] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """Rileva i problemi dagli stati correnti.
 
@@ -110,7 +120,12 @@ def detect_problems(
         )
 
     # --- unavailable / unknown con persistenza first_seen ---
-    soglia = datetime.timedelta(hours=unavailable_hours)
+    # Soglia generale, sovrascrivibile per dominio (0/assente = generale).
+    domain_hours = domain_hours or {}
+
+    def soglia_per(entity_id: str) -> datetime.timedelta:
+        ore = domain_hours.get(entity_id.split(".", 1)[0]) or unavailable_hours
+        return datetime.timedelta(hours=float(ore))
     visti_ora: set[str] = set()
     candidati: dict[str, list[dict[str, Any]]] = {
         TIPO_UNAVAILABLE: [],
@@ -136,11 +151,15 @@ def detect_problems(
         candidati_inizio = [d for d in (inizio, last_changed) if d]
         da_quando = min(candidati_inizio) if candidati_inizio else now
         first_seen[chiave] = da_quando.isoformat()
-        if now - da_quando >= soglia:
+        if now - da_quando >= soglia_per(entity_id):
             candidati[tipo].append({**state, "_da_quando": da_quando})
 
     # Ripulisci first_seen delle entita' tornate normali.
-    first_seen = {k: v for k, v in first_seen.items() if k in visti_ora}
+    first_seen = {
+        k: v
+        for k, v in first_seen.items()
+        if k in visti_ora or not k.startswith(("unavailable:", "unknown:"))
+    }
 
     for tipo, lista in candidati.items():
         # Raggruppa per dispositivo quando piu' entita' dello stesso
@@ -259,6 +278,7 @@ def detect_problems(
                         nome=_nome(state),
                         dettaglio="Automazione non disponibile: non può scattare",
                         gravita=GRAVITA_ALTA,
+                        automation_id=attrs.get("id"),
                     )
                 )
                 continue
@@ -278,6 +298,7 @@ def detect_problems(
                                 nome=_nome(state),
                                 dettaglio="Automazione mai scattata",
                                 gravita=GRAVITA_BASSA,
+                                automation_id=attrs.get("id"),
                             )
                         )
                 elif now - last_triggered >= datetime.timedelta(
@@ -293,6 +314,7 @@ def detect_problems(
                             dettaglio=f"Automazione ferma da {giorni} giorni",
                             gravita=GRAVITA_BASSA,
                             da_quando=last_triggered,
+                            automation_id=attrs.get("id"),
                         )
                     )
 
@@ -378,3 +400,372 @@ def punteggio_salute(problems: list[dict[str, Any]]) -> int:
         + min(conteggi[GRAVITA_BASSA] * 1, 16)
     )
     return max(0, 100 - penalita)
+
+
+def sort_problems(problems: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ordina per gravita', tipo e nome."""
+    return sorted(
+        problems,
+        key=lambda p: (_GRAVITA_ORDER[p["gravita"]], p["tipo"], p["nome"].lower()),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Riferimenti rotti nelle automazioni
+# ---------------------------------------------------------------------------
+
+_ENTITY_RE = re.compile(r"\b([a-z][a-z0-9_]*\.[a-z0-9_]+)\b")
+_PLACEHOLDER_RE = re.compile(
+    r"(TUO_|YOUR_|PLACEHOLDER|XXX|TODO|CHANGE_?ME)", re.IGNORECASE
+)
+# Domini che compaiono nei template ma non sono entita' reali da verificare.
+_DOMINI_NON_ENTITA = {
+    "states", "state_attr", "is_state", "now", "utcnow", "today_at",
+    "as_timestamp", "float", "int", "bool", "string", "list", "dict",
+}
+
+
+def extract_references(config: Any) -> tuple[set[str], set[str]]:
+    """Estrae (entity_id citati, destinatari notify) da una config.
+
+    Ricorsivo su dict/list/str: chiavi entity_id (str o lista), servizi
+    notify.* e pattern entity_id dentro template/stringhe.
+    """
+    entities: set[str] = set()
+    notify_targets: set[str] = set()
+
+    def visita(node: Any, chiave: str | None = None) -> None:
+        if isinstance(node, dict):
+            servizio = node.get("service") or node.get("action")
+            if isinstance(servizio, str) and servizio.startswith("notify."):
+                notify_targets.add(servizio)
+            for k, v in node.items():
+                visita(v, k)
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                visita(item, chiave)
+        elif isinstance(node, str):
+            if chiave in ("service", "action"):
+                return  # nome di servizio, non un'entita'
+            if chiave == "entity_id":
+                entities.add(node.strip())
+            for match in _ENTITY_RE.findall(node):
+                dominio = match.split(".", 1)[0]
+                if dominio not in _DOMINI_NON_ENTITA:
+                    entities.add(match)
+            if node.startswith("notify."):
+                notify_targets.add(node.strip())
+
+    visita(config)
+    entities.discard("")
+    return entities, notify_targets
+
+
+def detect_broken_references(
+    automations: list[dict[str, Any]],
+    known_entities: set[str],
+    *,
+    excluded_entities: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Automazioni che citano entita'/notify inesistenti o placeholder.
+
+    automations: [{entity_id, nome, automation_id, config}]
+    known_entities: entity_id esistenti (stati + registry).
+    """
+    excluded_entities = excluded_entities or set()
+    problems: list[dict[str, Any]] = []
+    for auto in automations:
+        entity_id = auto.get("entity_id") or ""
+        if entity_id in excluded_entities:
+            continue
+        citate, notify = extract_references(auto.get("config") or {})
+        rotte = sorted(
+            e for e in citate
+            if e not in known_entities and e != entity_id
+        )
+        placeholder = sorted(
+            n for n in notify
+            if _PLACEHOLDER_RE.search(n) or n not in known_entities
+        )
+        # notify.* citato come servizio: se esiste come entita' notify ok;
+        # i servizi notify legacy senza entita' non sono verificabili,
+        # quindi segnala solo placeholder evidenti o mai esistiti in
+        # forma entity_id. Per prudenza: placeholder sempre, altri solo
+        # se nessun notify esiste affatto con quel nome nel registry.
+        placeholder = [n for n in placeholder if _PLACEHOLDER_RE.search(n)]
+        if not rotte and not placeholder:
+            continue
+        parti = []
+        if rotte:
+            parti.append(
+                "cita entità inesistenti: " + ", ".join(rotte[:6])
+                + (f" e altre {len(rotte) - 6}" if len(rotte) > 6 else "")
+            )
+        if placeholder:
+            parti.append(
+                "destinatario notifica segnaposto: " + ", ".join(placeholder)
+            )
+        problems.append(
+            _problema(
+                key=f"broken_reference:{entity_id or auto.get('automation_id')}",
+                tipo=TIPO_BROKEN_REFERENCE,
+                entity_id=entity_id or "automation.sconosciuta",
+                nome=auto.get("nome") or entity_id,
+                dettaglio="; ".join(parti)[0].upper() + "; ".join(parti)[1:],
+                gravita=GRAVITA_ALTA,
+                entita=[entity_id] if entity_id else [],
+                automation_id=auto.get("automation_id"),
+            )
+        )
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# Errori integrazioni e aggiornamenti in attesa
+# ---------------------------------------------------------------------------
+
+_STATI_ENTRY_ERRORE = {"setup_error", "setup_retry", "migration_error", "failed_unload"}
+
+
+def detect_integration_errors(
+    entries: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Config entry in errore. entries: [{domain,title,state,disabled}]"""
+    problems: list[dict[str, Any]] = []
+    for entry in entries:
+        if entry.get("disabled"):
+            continue
+        stato = str(entry.get("state") or "")
+        # ConfigEntryState puo' arrivare come enum: normalizza il nome.
+        stato = stato.split(".")[-1].lower()
+        if stato not in _STATI_ENTRY_ERRORE:
+            continue
+        gravita = GRAVITA_MEDIA if stato == "setup_retry" else GRAVITA_ALTA
+        dettaglio = {
+            "setup_error": "Integrazione in errore di configurazione: non si carica",
+            "setup_retry": "Integrazione che riprova a caricarsi da tempo senza riuscirci",
+            "migration_error": "Errore di migrazione della configurazione",
+            "failed_unload": "Integrazione che non si scarica correttamente",
+        }[stato]
+        problems.append(
+            _problema(
+                key=f"integration_error:{entry.get('domain')}:{entry.get('entry_id', '')}",
+                tipo=TIPO_INTEGRATION_ERROR,
+                entity_id=f"config_entry.{entry.get('domain')}",
+                nome=entry.get("title") or entry.get("domain") or "Integrazione",
+                dettaglio=dettaglio,
+                gravita=gravita,
+                entita=[],
+            )
+        )
+    return problems
+
+
+def detect_pending_updates(
+    states: list[dict[str, Any]],
+    now: datetime.datetime,
+    *,
+    update_days: float = 14,
+    first_seen: dict[str, str] | None = None,
+    excluded_entities: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """Entita' update.* con aggiornamento disponibile da oltre N giorni."""
+    first_seen = dict(first_seen or {})
+    excluded_entities = excluded_entities or set()
+    problems: list[dict[str, Any]] = []
+    visti: set[str] = set()
+    if not update_days or update_days <= 0:
+        return problems, {
+            k: v for k, v in first_seen.items() if not k.startswith("update:")
+        }
+    for state in states:
+        entity_id = state["entity_id"]
+        if not entity_id.startswith("update.") or entity_id in excluded_entities:
+            continue
+        if state.get("state") != "on":
+            continue
+        if state.get("attributes", {}).get("restored"):
+            continue
+        chiave = f"update:{entity_id}"
+        visti.add(chiave)
+        inizio = _parse_dt(first_seen.get(chiave))
+        last_changed = _parse_dt(state.get("last_changed"))
+        candidati = [d for d in (inizio, last_changed) if d]
+        da_quando = min(candidati) if candidati else now
+        first_seen[chiave] = da_quando.isoformat()
+        giorni = (now - da_quando).days
+        if now - da_quando >= datetime.timedelta(days=update_days):
+            attrs = state.get("attributes", {})
+            versione = attrs.get("latest_version")
+            problems.append(
+                _problema(
+                    key=chiave,
+                    tipo=TIPO_UPDATE_PENDING,
+                    entity_id=entity_id,
+                    nome=_nome(state),
+                    dettaglio=(
+                        f"Aggiornamento disponibile da {giorni} giorni"
+                        + (f" (versione {versione})" if versione else "")
+                    ),
+                    gravita=GRAVITA_BASSA,
+                    da_quando=da_quando,
+                    dispositivo=state.get("device_name"),
+                )
+            )
+    first_seen = {
+        k: v
+        for k, v in first_seen.items()
+        if not k.startswith("update:") or k in visti
+    }
+    return problems, first_seen
+
+
+# ---------------------------------------------------------------------------
+# Batterie in calo rapido
+# ---------------------------------------------------------------------------
+
+
+def update_battery_history(
+    history: dict[str, list[list[Any]]],
+    states: list[dict[str, Any]],
+    now: datetime.datetime,
+    *,
+    keep_days: int = 30,
+) -> dict[str, list[list[Any]]]:
+    """Campiona i livelli batteria: max 1 campione/giorno per entita'.
+
+    history: {entity_id: [[data_iso, livello], ...]}
+    """
+    oggi = now.date().isoformat()
+    limite = (now - datetime.timedelta(days=keep_days)).date().isoformat()
+    nuova: dict[str, list[list[Any]]] = {}
+    for entity_id, campioni in (history or {}).items():
+        tenuti = [c for c in campioni if str(c[0]) >= limite]
+        if tenuti:
+            nuova[entity_id] = tenuti
+    for state in states:
+        attrs = state.get("attributes", {})
+        if attrs.get("device_class") != "battery":
+            continue
+        if state["entity_id"].startswith("binary_sensor."):
+            continue
+        try:
+            livello = float(state.get("state"))
+        except (TypeError, ValueError):
+            continue
+        campioni = nuova.setdefault(state["entity_id"], [])
+        if campioni and campioni[-1][0] == oggi:
+            campioni[-1][1] = livello
+        else:
+            campioni.append([oggi, livello])
+    return nuova
+
+
+def detect_battery_drain(
+    states: list[dict[str, Any]],
+    history: dict[str, list[list[Any]]],
+    now: datetime.datetime,
+    *,
+    battery_threshold: float = 20,
+    min_days: int = 7,
+    horizon_days: int = 30,
+    excluded_entities: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Batterie sopra soglia ma in calo tale da esaurirsi entro l'orizzonte."""
+    excluded_entities = excluded_entities or set()
+    nomi = {s["entity_id"]: s for s in states}
+    problems: list[dict[str, Any]] = []
+    for entity_id, campioni in (history or {}).items():
+        if entity_id in excluded_entities or len(campioni) < 2:
+            continue
+        ordinati = sorted(campioni, key=lambda c: str(c[0]))
+        prima_data = _parse_dt(ordinati[0][0] + "T00:00:00+00:00")
+        ultima_data = _parse_dt(ordinati[-1][0] + "T00:00:00+00:00")
+        if not prima_data or not ultima_data:
+            continue
+        span_giorni = (ultima_data - prima_data).days
+        if span_giorni < min_days:
+            continue
+        livello_inizio = float(ordinati[0][1])
+        livello_ora = float(ordinati[-1][1])
+        # Sotto soglia e' gia' segnalata come battery_low; ricarica
+        # recente (salita) azzera il senso del calo.
+        if livello_ora < battery_threshold or livello_ora >= livello_inizio:
+            continue
+        calo_giorno = (livello_inizio - livello_ora) / span_giorni
+        if calo_giorno <= 0:
+            continue
+        giorni_restanti = livello_ora / calo_giorno
+        if giorni_restanti > horizon_days:
+            continue
+        state = nomi.get(entity_id, {"entity_id": entity_id, "attributes": {}})
+        problems.append(
+            _problema(
+                key=f"battery_draining:{entity_id}",
+                tipo=TIPO_BATTERY_DRAINING,
+                entity_id=entity_id,
+                nome=_nome(state),
+                dettaglio=(
+                    f"Batteria al {livello_ora:g}% in calo di circa "
+                    f"{calo_giorno * 7:.0f}% a settimana: esaurimento "
+                    f"stimato tra {max(1, round(giorni_restanti))} giorni"
+                ),
+                gravita=GRAVITA_MEDIA,
+                dispositivo=state.get("device_name"),
+            )
+        )
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# Problemi ignorati / posticipati
+# ---------------------------------------------------------------------------
+
+
+def filter_ignored(
+    problems: list[dict[str, Any]],
+    ignored: dict[str, str | None],
+    now: datetime.datetime,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, str | None]]:
+    """Separa attivi/ignorati; scade le posticipazioni finite.
+
+    ignored: {key: iso_scadenza | None (sempre)}
+    """
+    ignored = dict(ignored or {})
+    attivi: list[dict[str, Any]] = []
+    ignorati: list[dict[str, Any]] = []
+    for problema in problems:
+        chiave = problema["key"]
+        if chiave not in ignored:
+            attivi.append(problema)
+            continue
+        scadenza = _parse_dt(ignored[chiave]) if ignored[chiave] else None
+        if scadenza is not None and scadenza <= now:
+            del ignored[chiave]
+            attivi.append(problema)
+        else:
+            ignorati.append(
+                {**problema, "ignorato_fino": ignored[chiave]}
+            )
+    # Dimentica ignorati di problemi non piu' presenti solo se scaduti:
+    # quelli "sempre" restano, cosi' se il problema ricompare resta muto.
+    return attivi, ignorati, ignored
+
+
+def aggiorna_storico_punteggio(
+    storico: list[dict[str, Any]],
+    punteggio: int,
+    now: datetime.datetime,
+    *,
+    keep_days: int = 90,
+) -> list[dict[str, Any]]:
+    """Un punto al giorno (l'ultimo del giorno vince), max keep_days."""
+    oggi = now.date().isoformat()
+    limite = (now - datetime.timedelta(days=keep_days)).date().isoformat()
+    punti = [
+        p for p in (storico or [])
+        if str(p.get("data", "")) >= limite and p.get("data") != oggi
+    ]
+    punti.append({"data": oggi, "punteggio": int(punteggio)})
+    punti.sort(key=lambda p: p["data"])
+    return punti

@@ -1,0 +1,31 @@
+ignora_problema:
+  name: Ignora problema
+  description: Posticipa o ignora per sempre un problema rilevato da Home Doctor.
+  fields:
+    chiave:
+      name: Chiave problema
+      description: Chiave stabile del problema (campo "key" nell'attributo problemi del sensore).
+      required: true
+      selector:
+        text:
+    giorni:
+      name: Giorni
+      description: Per quanti giorni ignorarlo. 0 significa per sempre.
+      required: false
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 3650
+          step: 1
+          unit_of_measurement: giorni
+ripristina_problema:
+  name: Ripristina problema
+  description: Torna a segnalare un problema precedentemente ignorato.
+  fields:
+    chiave:
+      name: Chiave problema
+      description: Chiave stabile del problema da ripristinare.
+      required: true
+      selector:
+        text:

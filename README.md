@@ -20,6 +20,10 @@ quando compare un problema nuovo.
 | Automazioni non disponibili | Automazioni `unavailable`, che non possono scattare |
 | Automazioni mai scattate | Automazioni senza mai un trigger (escluse quelle recenti) |
 | Automazioni ferme | Automazioni non scattate da oltre N giorni (predefinito 90, 0 = disattivo) |
+| Riferimenti rotti | Automazioni che citano entità inesistenti o destinatari notifica segnaposto (es. `TUO_TELEFONO`) |
+| Integrazioni in errore | Integrazioni che non si caricano o riprovano da tempo |
+| Aggiornamenti in attesa | Aggiornamenti disponibili da oltre N giorni (predefinito 14, 0 = disattivo) |
+| Batterie in calo rapido | Batterie sopra soglia ma in calo tale da esaurirsi entro circa un mese |
 
 Ogni problema ha gravità (alta/media/bassa), dettaglio e da quando è
 presente. Le entità rumorose si possono escludere in configurazione.
@@ -32,6 +36,15 @@ presente. Le entità rumorose si possono escludere in configurazione.
 | `binary_sensor.home_doctor_problemi_presenti` | On se c'è almeno un problema |
 | `button.home_doctor_controllo_ora` | Esegue subito un controllo |
 | `button.home_doctor_notifica_prova` | Invia il riepilogo ai destinatari configurati |
+| `button.home_doctor_report_prova` | Invia subito il report settimanale |
+
+Attributi aggiuntivi del sensore: `problemi_ignorati` (problemi
+posticipati/ignorati dal pannello) e `storico_punteggio` (punteggio
+salute giornaliero, ultimi 90 giorni).
+
+Servizi: `home_doctor.ignora_problema` (`chiave`, `giorni`; 0 = per
+sempre) e `home_doctor.ripristina_problema` (`chiave`), usati dai
+pulsanti del pannello ma richiamabili anche da automazioni.
 
 ## Pannello nella barra laterale
 
@@ -44,7 +57,8 @@ colpo d'occhio:
   "Intervento consigliato"). Il punteggio penalizza i problemi per
   gravità (urgenti -10, da guardare -4, lievi -1, con un tetto per
   fascia così tanti problemi lievi non lo azzerano da soli).
-- **Card per categoria** (Offline, Batterie, Automazioni, Fantasmi)
+- **Storico del punteggio** degli ultimi 30 giorni in un mini grafico.
+- **Card per categoria** (Offline, Batterie, Automazioni, Fantasmi, Sistema)
   con conteggio: toccandone una si filtra l'elenco, toccandola di
   nuovo si torna a vedere tutto.
 - **Filtri per gravità** e **ricerca** per nome o entità.
@@ -52,6 +66,10 @@ colpo d'occhio:
   collassabili (i fantasmi partono chiusi se sono tanti), ognuna con
   dettaglio in linguaggio semplice, suggerimento d'azione, da quando
   è presente e le entità coinvolte.
+- **Azioni sulle card**: apri l'entità, apri/disattiva l'automazione,
+  **ignora il problema per 30 giorni o per sempre** (sezione
+  "Ignorati" in fondo, con ripristino). I problemi ignorati non
+  contano nel punteggio e non vengono notificati.
 
 Nessuna configurazione richiesta; il pulsante "Controlla ora" avvia
 subito una nuova verifica. Su mobile (modalità narrow) in alto a
@@ -104,6 +122,16 @@ Impostazioni → Dispositivi e servizi → **Aggiungi integrazione** →
 - **Notifica i nuovi problemi** e **destinatari**: una o più entità
   `notify.*`. La notifica parte solo per problemi nuovi; se un
   problema si risolve e ricompare, viene rinotificato.
+- **Giorni prima di segnalare un aggiornamento in attesa**
+  (predefinito 14, 0 disattiva).
+- **Report settimanale**: giorno e ora di una notifica di riepilogo
+  (punteggio, conteggi, problemi principali) ai destinatari.
+- **Soglie offline per tipo di dispositivo** (luci, interruttori,
+  sensori, sensori binari, lettori multimediali, clima, tapparelle,
+  serrature, telecamere): ore prima della segnalazione per ciascun
+  tipo; 0 usa la soglia generale. Attenzione alle luci smart spente
+  da interruttore fisico: risultano offline, una soglia troppo bassa
+  genera falsi allarmi.
 
 Il controllo gira ogni 30 minuti; le transizioni a
 `unavailable`/`unknown` vengono registrate subito e la durata viene
@@ -124,9 +152,15 @@ riavvii successivi.
 
 ## Limitazioni
 
-- Il controllo "automazioni con riferimenti rotti" (entità inesistenti
-  nelle azioni) non è ancora incluso: è previsto in una versione
-  successiva.
+- Il controllo dei riferimenti rotti legge `automations.yaml`:
+  copre le automazioni create da interfaccia o in quel file, **non**
+  quelle definite in package o in altri file YAML. I destinatari
+  notifica vengono segnalati solo se sono segnaposto evidenti
+  (es. `TUO_TELEFONO`): i servizi `notify.*` legacy senza entità non
+  sono verificabili con certezza.
+- Il calo batteria richiede almeno una settimana di storico raccolto
+  dall'integrazione (un campione al giorno): nelle prime settimane
+  dopo l'installazione questo controllo è silenzioso.
 - Le entità fantasma vanno rimosse a mano dall'interfaccia
   (Impostazioni → Dispositivi e servizi → Entità): Home Doctor le
   segnala ma non le cancella.

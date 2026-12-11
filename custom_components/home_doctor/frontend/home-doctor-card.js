@@ -1,4 +1,4 @@
-// Home Doctor Card v0.2 — riepilogo salute casa per le dashboard.
+// Home Doctor Card v0.3.0 — riepilogo salute casa per le dashboard.
 // Configurazione:
 //   type: custom:home-doctor-card
 //   entity: sensor.home_doctor_problemi   # opzionale
@@ -24,13 +24,29 @@ function punteggioSalute(problemi) {
   return Math.max(0, 100 - penalita);
 }
 
+// Stesse categorie del pannello: i problemi ignorati sono già esclusi
+// dall'attributo "problemi", quindi non contano nemmeno qui.
 const CATEGORIE_CARD = [
   { label: "Offline", icon: "mdi:wifi-off", tipi: ["unavailable", "unknown"] },
-  { label: "Batterie", icon: "mdi:battery-alert-variant-outline", tipi: ["battery_low"] },
+  {
+    label: "Batterie",
+    icon: "mdi:battery-alert-variant-outline",
+    tipi: ["battery_low", "battery_draining"],
+  },
   {
     label: "Automazioni",
     icon: "mdi:robot-off-outline",
-    tipi: ["automation_unavailable", "automation_never_run", "automation_stale"],
+    tipi: [
+      "automation_unavailable",
+      "broken_reference",
+      "automation_never_run",
+      "automation_stale",
+    ],
+  },
+  {
+    label: "Sistema",
+    icon: "mdi:cog-outline",
+    tipi: ["integration_error", "update_pending"],
   },
   { label: "Fantasmi", icon: "mdi:ghost-outline", tipi: ["ghost"] },
 ];
@@ -133,7 +149,8 @@ class HomeDoctorCard extends HTMLElement {
           color: var(--primary-text-color); }
         .frase { font-size: 15px; font-weight: 600; }
         .sub { font-size: 13px; color: var(--secondary-text-color); }
-        .categorie { display: grid; grid-template-columns: repeat(4, 1fr);
+        .categorie { display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
           gap: 8px; margin-top: 14px; }
         .cat { display: flex; flex-direction: column; align-items: center;
           gap: 1px; padding: 10px 4px; border-radius: 12px;
@@ -141,8 +158,8 @@ class HomeDoctorCard extends HTMLElement {
           color: var(--primary-text-color); }
         .cat ha-icon { --mdc-icon-size: 22px; color: var(--secondary-text-color); }
         .cat-num { font-size: 19px; font-weight: 700; line-height: 1.15; }
-        .cat-label { font-size: 11.5px; font-weight: 600;
-          color: var(--secondary-text-color); }
+        .cat-label { font-size: 11.5px; font-weight: 600; text-align: center;
+          overflow-wrap: anywhere; color: var(--secondary-text-color); }
         .cat.vuota { opacity: .5; }
       </style>
       <ha-card>

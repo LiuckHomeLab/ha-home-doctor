@@ -10,7 +10,20 @@
           "stale_automation_days": "Days before reporting a stale automation (0 = off)",
           "excluded_entities": "Entities to ignore",
           "notify_enabled": "Notify new problems",
-          "notify_targets": "Notification recipients"
+          "notify_targets": "Notification recipients",
+          "update_days": "Days before flagging a pending update (0 = off)",
+          "weekly_report_enabled": "Weekly report",
+          "weekly_report_day": "Weekly report day",
+          "weekly_report_time": "Weekly report time",
+          "unavailable_hours_light": "Offline hours before flagging lights (0 = general threshold)",
+          "unavailable_hours_switch": "Offline hours before flagging switches (0 = general threshold)",
+          "unavailable_hours_sensor": "Offline hours before flagging sensors (0 = general threshold)",
+          "unavailable_hours_binary_sensor": "Offline hours before flagging binary sensors (0 = general threshold)",
+          "unavailable_hours_media_player": "Offline hours before flagging media players (0 = general threshold)",
+          "unavailable_hours_climate": "Offline hours before flagging climate (0 = general threshold)",
+          "unavailable_hours_cover": "Offline hours before flagging covers (0 = general threshold)",
+          "unavailable_hours_lock": "Offline hours before flagging locks (0 = general threshold)",
+          "unavailable_hours_camera": "Offline hours before flagging cameras (0 = general threshold)"
         }
       }
     },
@@ -32,7 +45,20 @@
           "stale_automation_days": "Days before reporting a stale automation (0 = off)",
           "excluded_entities": "Entities to ignore",
           "notify_enabled": "Notify new problems",
-          "notify_targets": "Notification recipients"
+          "notify_targets": "Notification recipients",
+          "update_days": "Days before flagging a pending update (0 = off)",
+          "weekly_report_enabled": "Weekly report",
+          "weekly_report_day": "Weekly report day",
+          "weekly_report_time": "Weekly report time",
+          "unavailable_hours_light": "Offline hours before flagging lights (0 = general threshold)",
+          "unavailable_hours_switch": "Offline hours before flagging switches (0 = general threshold)",
+          "unavailable_hours_sensor": "Offline hours before flagging sensors (0 = general threshold)",
+          "unavailable_hours_binary_sensor": "Offline hours before flagging binary sensors (0 = general threshold)",
+          "unavailable_hours_media_player": "Offline hours before flagging media players (0 = general threshold)",
+          "unavailable_hours_climate": "Offline hours before flagging climate (0 = general threshold)",
+          "unavailable_hours_cover": "Offline hours before flagging covers (0 = general threshold)",
+          "unavailable_hours_lock": "Offline hours before flagging locks (0 = general threshold)",
+          "unavailable_hours_camera": "Offline hours before flagging cameras (0 = general threshold)"
         }
       }
     }

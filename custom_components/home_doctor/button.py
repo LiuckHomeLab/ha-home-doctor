@@ -23,6 +23,7 @@ async def async_setup_entry(
         [
             ControlloOraButton(coordinator, entry),
             NotificaProvaButton(coordinator, entry),
+            ReportProvaButton(coordinator, entry),
         ]
     )
 
@@ -98,3 +99,23 @@ class NotificaProvaButton(_HomeDoctorButton):
             target={"entity_id": targets},
             blocking=True,
         )
+
+
+class ReportProvaButton(_HomeDoctorButton):
+    """Invia subito il report settimanale ai destinatari configurati."""
+
+    _attr_name = "Report di prova"
+    _attr_icon = "mdi:calendar-week"
+
+    @property
+    def suggested_object_id(self) -> str:
+        return "report_prova"
+
+    def __init__(
+        self, coordinator: HomeDoctorCoordinator, entry: ConfigEntry
+    ) -> None:
+        super().__init__(coordinator, entry, "report_prova")
+
+    async def async_press(self) -> None:
+        problemi = (self.coordinator.data or {}).get("problemi", [])
+        await self.coordinator.async_send_weekly_report(problemi)
