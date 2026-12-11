@@ -30,14 +30,14 @@ class ProblemiPresentiBinarySensor(
 ):
     """On se c'e' almeno un problema rilevato."""
 
-    _attr_has_entity_name = False
+    _attr_has_entity_name = True
     _attr_name = "Problemi presenti"
     _attr_icon = "mdi:heart-pulse"
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
 
     @property
     def suggested_object_id(self) -> str:
-        return "home_doctor_problemi_presenti"
+        return "problemi_presenti"
 
     def __init__(
         self, coordinator: HomeDoctorCoordinator, entry: ConfigEntry
