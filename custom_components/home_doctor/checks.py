@@ -66,6 +66,7 @@ def _problema(
     gravita: str,
     da_quando: datetime.datetime | None = None,
     dispositivo: str | None = None,
+    entita: list[str] | None = None,
 ) -> dict[str, Any]:
     return {
         "key": key,
@@ -76,6 +77,7 @@ def _problema(
         "gravita": gravita,
         "da_quando": da_quando.isoformat() if da_quando else None,
         "dispositivo": dispositivo,
+        "entita": entita or [entity_id],
     }
 
 
@@ -184,6 +186,7 @@ def detect_problems(
                         gravita=gravita,
                         da_quando=da_quando,
                         dispositivo=device_name,
+                        entita=[g["entity_id"] for g in gruppo],
                     )
                 )
             else:
@@ -200,6 +203,7 @@ def detect_problems(
                     )
                 )
 
+    fantasmi: list[dict[str, Any]] = []
     for state in states:
         entity_id = state["entity_id"]
         if esclusa(entity_id):
@@ -207,22 +211,9 @@ def detect_problems(
         attrs = state.get("attributes", {})
         valore = state.get("state")
 
-        # --- entita' fantasma ---
+        # --- entita' fantasma (raggruppate sotto) ---
         if attrs.get("restored"):
-            problems.append(
-                _problema(
-                    key=f"ghost:{entity_id}",
-                    tipo=TIPO_GHOST,
-                    entity_id=entity_id,
-                    nome=_nome(state),
-                    dettaglio=(
-                        "Entità fantasma (restored): la configurazione che la "
-                        "creava non esiste più, va rimossa dall'interfaccia"
-                    ),
-                    gravita=GRAVITA_BASSA,
-                    dispositivo=state.get("device_name"),
-                )
-            )
+            fantasmi.append(state)
             continue
 
         # --- batterie scariche ---
@@ -305,7 +296,85 @@ def detect_problems(
                         )
                     )
 
+
+    # --- fantasmi raggruppati per dispositivo o prefisso del nome ---
+    def _prefisso(nome: str) -> str:
+        parole = nome.replace("-", " ").split()
+        if len(parole) >= 3:
+            return " ".join(parole[:2])
+        return parole[0] if parole else nome
+
+    gruppi_ghost: dict[str, list[dict[str, Any]]] = {}
+    for state in fantasmi:
+        if state.get("device_id"):
+            chiave = f"device:{state['device_id']}"
+        else:
+            chiave = f"prefix:{_prefisso(_nome(state)).lower()}"
+        gruppi_ghost.setdefault(chiave, []).append(state)
+    for chiave, gruppo in gruppi_ghost.items():
+        primo = gruppo[0]
+        if len(gruppo) == 1:
+            problems.append(
+                _problema(
+                    key=f"ghost:{primo['entity_id']}",
+                    tipo=TIPO_GHOST,
+                    entity_id=primo["entity_id"],
+                    nome=_nome(primo),
+                    dettaglio=(
+                        "Entità fantasma: la configurazione che la creava "
+                        "non esiste più"
+                    ),
+                    gravita=GRAVITA_BASSA,
+                    dispositivo=primo.get("device_name"),
+                )
+            )
+        else:
+            nome_gruppo = primo.get("device_name") or _prefisso(_nome(primo))
+            if chiave.startswith("device:"):
+                key = f"ghost_device:{primo['device_id']}"
+                dettaglio = (
+                    f"{len(gruppo)} entità fantasma di questo dispositivo: "
+                    "le configurazioni che le creavano non esistono più"
+                )
+            else:
+                key = f"ghost_prefix:{chiave.split(':', 1)[1]}"
+                dettaglio = (
+                    f"{len(gruppo)} entità fantasma collegate a "
+                    f"«{nome_gruppo}»: le configurazioni che le creavano "
+                    "non esistono più"
+                )
+            problems.append(
+                _problema(
+                    key=key,
+                    tipo=TIPO_GHOST,
+                    entity_id=primo["entity_id"],
+                    nome=nome_gruppo,
+                    dettaglio=dettaglio,
+                    gravita=GRAVITA_BASSA,
+                    dispositivo=primo.get("device_name"),
+                    entita=[g["entity_id"] for g in gruppo],
+                )
+            )
+
     problems.sort(
         key=lambda p: (_GRAVITA_ORDER[p["gravita"]], p["tipo"], p["nome"].lower())
     )
     return problems, first_seen
+
+
+def punteggio_salute(problems: list[dict[str, Any]]) -> int:
+    """Punteggio 0-100: penalita' per gravita', con tetto per fascia.
+
+    Alta -10 (max -40), media -4 (max -24), bassa -1 (max -16): tanti
+    problemi lievi non devono azzerare il punteggio da soli.
+    """
+    conteggi = {GRAVITA_ALTA: 0, GRAVITA_MEDIA: 0, GRAVITA_BASSA: 0}
+    for problema in problems:
+        if problema.get("gravita") in conteggi:
+            conteggi[problema["gravita"]] += 1
+    penalita = (
+        min(conteggi[GRAVITA_ALTA] * 10, 40)
+        + min(conteggi[GRAVITA_MEDIA] * 4, 24)
+        + min(conteggi[GRAVITA_BASSA] * 1, 16)
+    )
+    return max(0, 100 - penalita)
