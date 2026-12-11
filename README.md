@@ -157,7 +157,12 @@ riavvii successivi.
   quelle definite in package o in altri file YAML. I destinatari
   notifica vengono segnalati solo se sono segnaposto evidenti
   (es. `TUO_TELEFONO`): i servizi `notify.*` legacy senza entità non
-  sono verificabili con certezza.
+  sono verificabili con certezza. Per evitare falsi positivi, nei
+  template vengono riconosciuti solo domini entità Home Assistant
+  noti e vengono ignorate variabili come `today`, `trigger`, `this`,
+  `repeat` e quelle definite con `variables`/`response_variable`;
+  anche hash/UUID delle condizioni dispositivo non sono trattati
+  come `entity_id`.
 - Il calo batteria richiede almeno una settimana di storico raccolto
   dall'integrazione (un campione al giorno): nelle prime settimane
   dopo l'installazione questo controllo è silenzioso.
