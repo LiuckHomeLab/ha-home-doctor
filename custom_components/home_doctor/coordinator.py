@@ -15,7 +15,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from .checks import detect_problems
+from .checks import detect_problems, punteggio_salute
 from .const import (
     CONF_BATTERY_THRESHOLD,
     CONF_EXCLUDED_ENTITIES,
@@ -83,8 +83,12 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
             if new_state.state in ("unavailable", "unknown"):
                 chiave = f"{new_state.state}:{new_state.entity_id}"
-                if chiave not in self._first_seen:
-                    self._first_seen[chiave] = dt_util.utcnow().isoformat()
+                # Semina da last_changed: se l'entita' era gia' offline
+                # da giorni, la durata reale non riparte da adesso.
+                inizio = new_state.last_changed or dt_util.utcnow()
+                esistente = self._first_seen.get(chiave)
+                if esistente is None or inizio.isoformat() < esistente:
+                    self._first_seen[chiave] = inizio.isoformat()
 
         self.entry.async_on_unload(
             self.hass.bus.async_listen(EVENT_STATE_CHANGED, _on_state_changed)
@@ -168,4 +172,5 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "conteggi_tipo": per_tipo,
             "conteggi_gravita": per_gravita,
             "ultimo_controllo": now.isoformat(),
+            "punteggio_salute": punteggio_salute(problems),
         }
