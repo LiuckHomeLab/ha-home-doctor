@@ -27,14 +27,14 @@ async def async_setup_entry(
 class ProblemiSensor(CoordinatorEntity[HomeDoctorCoordinator], SensorEntity):
     """Numero di problemi rilevati, con elenco completo negli attributi."""
 
-    _attr_has_entity_name = False
-    _attr_name = "Problemi casa"
+    _attr_has_entity_name = True
+    _attr_name = "Problemi"
     _attr_icon = "mdi:stethoscope"
     _attr_native_unit_of_measurement = "problemi"
 
     @property
     def suggested_object_id(self) -> str:
-        return "home_doctor_problemi"
+        return "problemi"
 
     def __init__(
         self, coordinator: HomeDoctorCoordinator, entry: ConfigEntry
@@ -60,4 +60,5 @@ class ProblemiSensor(CoordinatorEntity[HomeDoctorCoordinator], SensorEntity):
             "conteggi_tipo": data.get("conteggi_tipo", {}),
             "conteggi_gravita": data.get("conteggi_gravita", {}),
             "ultimo_controllo": data.get("ultimo_controllo"),
+            "punteggio_salute": data.get("punteggio_salute"),
         }
