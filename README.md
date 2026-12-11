@@ -15,7 +15,7 @@ quando compare un problema nuovo.
 |---|---|
 | Entità non raggiungibili | Entità `unavailable` da più ore della soglia (predefinito 24 h), raggruppate per dispositivo |
 | Sensori sconosciuti | Sensori `unknown` da più ore della soglia |
-| Entità fantasma | Entità `restored` rimaste da configurazioni cancellate |
+| Entità fantasma | Entità `restored` rimaste da configurazioni cancellate, raggruppate per dispositivo o prefisso del nome |
 | Batterie scariche | Sensori batteria sotto la soglia (predefinito 20%) |
 | Automazioni non disponibili | Automazioni `unavailable`, che non possono scattare |
 | Automazioni mai scattate | Automazioni senza mai un trigger (escluse quelle recenti) |
@@ -28,7 +28,7 @@ presente. Le entità rumorose si possono escludere in configurazione.
 
 | Entità | Descrizione |
 |---|---|
-| `sensor.home_doctor_problemi` | Numero di problemi; attributi `problemi` (elenco completo), `conteggi_tipo`, `conteggi_gravita`, `ultimo_controllo` |
+| `sensor.home_doctor_problemi` | Numero di problemi; attributi `problemi` (elenco completo), `conteggi_tipo`, `conteggi_gravita`, `ultimo_controllo`, `punteggio_salute` (0-100) |
 | `binary_sensor.home_doctor_problemi_presenti` | On se c'è almeno un problema |
 | `button.home_doctor_controllo_ora` | Esegue subito un controllo |
 | `button.home_doctor_notifica_prova` | Invia il riepilogo ai destinatari configurati |
@@ -36,9 +36,25 @@ presente. Le entità rumorose si possono escludere in configurazione.
 ## Pannello nella barra laterale
 
 L'integrazione registra da sola la voce **Home Doctor** nella barra
-laterale (icona stetoscopio): la pagina mostra il riepilogo e tutti i
-problemi raggruppati per tipo, con gravità, entità, dettaglio e da
-quando sono presenti. Nessuna configurazione richiesta.
+laterale (icona stetoscopio). La pagina è pensata per essere letta a
+colpo d'occhio:
+
+- **Punteggio salute casa** 0-100 con anello colorato e frase
+  riassuntiva ("La casa sta bene", "Qualche cosa da sistemare",
+  "Intervento consigliato"). Il punteggio penalizza i problemi per
+  gravità (urgenti -10, da guardare -4, lievi -1, con un tetto per
+  fascia così tanti problemi lievi non lo azzerano da soli).
+- **Card per categoria** (Offline, Batterie, Automazioni, Fantasmi)
+  con conteggio: toccandone una si filtra l'elenco, toccandola di
+  nuovo si torna a vedere tutto.
+- **Filtri per gravità** e **ricerca** per nome o entità.
+- Problemi come **card leggibili** raggruppate per tipo in sezioni
+  collassabili (i fantasmi partono chiusi se sono tanti), ognuna con
+  dettaglio in linguaggio semplice, suggerimento d'azione, da quando
+  è presente e le entità coinvolte.
+
+Nessuna configurazione richiesta; il pulsante "Controlla ora" avvia
+subito una nuova verifica.
 
 È inclusa anche una card Lovelace di riepilogo:
 
@@ -88,8 +104,21 @@ Impostazioni → Dispositivi e servizi → **Aggiungi integrazione** →
   problema si risolve e ricompare, viene rinotificato.
 
 Il controllo gira ogni 30 minuti; le transizioni a
-`unavailable`/`unknown` vengono registrate subito, così la durata è
-misurata dal momento reale del guasto e sopravvive ai riavvii.
+`unavailable`/`unknown` vengono registrate subito e la durata viene
+seminata dall'ultimo cambio di stato (`last_changed`), così un
+dispositivo offline da giorni viene segnalato immediatamente anche
+alla prima installazione. Nota: se Home Assistant si riavvia mentre
+un'entità è già offline, `last_changed` riparte dal riavvio, ma da
+quel momento la durata registrata da Home Doctor sopravvive ai
+riavvii successivi.
+
+> **Aggiornamento alla 0.2.0**: i nomi delle entità sono stati
+> ripuliti (niente più prefisso duplicato tipo
+> `sensor.home_doctor_home_doctor_problemi`). Le installazioni
+> esistenti mantengono i loro `entity_id`; in caso di reinstallazione
+> gli `entity_id` possono cambiare (pannello e card trovano il
+> sensore da soli, automazioni e dashboard personali vanno
+> eventualmente aggiornate).
 
 ## Limitazioni
 
@@ -100,5 +129,6 @@ misurata dal momento reale del guasto e sopravvive ai riavvii.
   (Impostazioni → Dispositivi e servizi → Entità): Home Doctor le
   segnala ma non le cancella.
 - Nelle nuove installazioni i nomi delle entità possono avere il
-  prefisso del dispositivo; pannello e card trovano il sensore da soli.
+  prefisso del dispositivo; pannello e card trovano il sensore da soli
+  (per nome, suffisso o attributi).
 - Progetto non ufficiale, non affiliato a Home Assistant.
