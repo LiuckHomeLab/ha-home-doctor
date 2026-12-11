@@ -191,6 +191,67 @@ def main():
     assert rotti[0]["gravita"] == "alta"
     assert rotti[0]["automation_id"] == "111"
 
+    # Casi reali v0.3.0: variabili template, attributi, pacchetti e ID
+    # device non sono entity_id; light.garage resta un vero positivo.
+    automazioni_reali = [
+        {"entity_id": "automation.meteo_giornaliero_famiglia",
+         "nome": "Promemoria - Meteo del giorno ☀️ (famiglia)",
+         "automation_id": "333",
+         "config": {
+             "variables": {"sensor": {"temperature": 21}},
+             "trigger": [{"platform": "state",
+                          "entity_id": "weather.meteo_home"}],
+             "condition": [{
+                 "condition": "device",
+                 "device_id": "0123456789abcdef0123456789abcdef",
+                 "entity_id": "0123456789abcdef0123456789abcdef",
+             }, {
+                 "condition": "device",
+                 "entity_id": "123e4567-e89b-12d3-a456-426614174000",
+             }],
+             "action": [
+                 {"service": "weather.get_forecasts",
+                  "target": {"entity_id": "weather.meteo_home"},
+                  "data": {"type": "daily"},
+                  "response_variable": "today"},
+                 {"service": "notify.mobile_app_telefono_luca",
+                  "data": {"message": (
+                      "{{ today.condition }} {{ today.temperature }} "
+                      "{{ trigger.to_state.state }} {{ trigger.entity_id }} "
+                      "{{ this.entity_id }} {{ repeat.index }} "
+                      "{{ namespace(found=false).found }} "
+                      "{{ sensor.temperature }} {{ data.action }} "
+                      "{{ item.summary }} com.fracarro"
+                  )}},
+             ]}},
+        {"entity_id": "automation.garage", "nome": "Garage",
+         "automation_id": "444",
+         "config": {"action": [
+             {"service": "light.turn_on",
+              "target": {"entity_id": "light.garage"}},
+             {"service": "notify.mobile_app_TUO_TELEFONO",
+              "data": {"message": "ciao"}},
+         ]}},
+    ]
+    note_reali = {
+        "weather.meteo_home", "automation.meteo_giornaliero_famiglia",
+        "automation.garage",
+    }
+    rotti_reali = checks.detect_broken_references(
+        automazioni_reali, note_reali
+    )
+    assert len(rotti_reali) == 1
+    assert rotti_reali[0]["entity_id"] == "automation.garage"
+    assert "light.garage" in rotti_reali[0]["dettaglio"]
+    assert "TUO_TELEFONO" in rotti_reali[0]["dettaglio"]
+    for falso_positivo in (
+        "today.condition", "today.temperature", "trigger.to_state",
+        "trigger.entity_id", "data.action", "item.summary", "com.fracarro",
+        "0123456789abcdef0123456789abcdef",
+        "123e4567-e89b-12d3-a456-426614174000",
+    ):
+        assert falso_positivo not in rotti_reali[0]["dettaglio"]
+
     # --- integrazioni in errore ---
     errori = checks.detect_integration_errors([
         {"domain": "tuya", "title": "Tuya", "entry_id": "a",
