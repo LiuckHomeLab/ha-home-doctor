@@ -1,0 +1,40 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Home Doctor",
+        "description": "Home Doctor controlla la salute della casa: entità non raggiungibili, batterie scariche, automazioni ferme e altro. I problemi compaiono nel pannello Home Doctor nella barra laterale.",
+        "data": {
+          "unavailable_hours": "Ore prima di segnalare un'entità non raggiungibile",
+          "battery_threshold": "Soglia batteria scarica",
+          "stale_automation_days": "Giorni prima di segnalare un'automazione ferma (0 = disattivo)",
+          "excluded_entities": "Entità da ignorare",
+          "notify_enabled": "Notifica i nuovi problemi",
+          "notify_targets": "Destinatari notifica"
+        }
+      }
+    },
+    "error": {
+      "notify_targets_required": "Scegli almeno un destinatario per la notifica, oppure disattivala."
+    },
+    "abort": {
+      "already_configured": "Home Doctor è già configurato."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Home Doctor",
+        "description": "Modifica soglie, esclusioni e notifica.",
+        "data": {
+          "unavailable_hours": "Ore prima di segnalare un'entità non raggiungibile",
+          "battery_threshold": "Soglia batteria scarica",
+          "stale_automation_days": "Giorni prima di segnalare un'automazione ferma (0 = disattivo)",
+          "excluded_entities": "Entità da ignorare",
+          "notify_enabled": "Notifica i nuovi problemi",
+          "notify_targets": "Destinatari notifica"
+        }
+      }
+    }
+  }
+}
