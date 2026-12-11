@@ -176,6 +176,7 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "last_changed": state.last_changed,
                     "device_id": device_id,
                     "device_name": device_name,
+                    "platform": reg_entry.platform if reg_entry else None,
                     "created_at": created_at,
                 }
             )
