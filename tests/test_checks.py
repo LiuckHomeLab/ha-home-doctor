@@ -40,8 +40,20 @@ def main():
         state("switch.tv", "unavailable", {}, days_ago=0),
         # unknown da 3 giorni -> problema
         state("sensor.octopus_flex", "unknown", {}, days_ago=3),
-        # fantasma
+        # fantasma singolo
         state("automation.vecchia", "unavailable", {"restored": True}),
+        # fantasmi stesso dispositivo -> un problema raggruppato
+        state("sensor.echo_allarme", "unavailable",
+              {"restored": True, "friendly_name": "Echo Dot Prossimo allarme"},
+              device_id="dev2", device_name="Echo Dot"),
+        state("sensor.echo_timer", "unavailable",
+              {"restored": True, "friendly_name": "Echo Dot Prossimo timer"},
+              device_id="dev2", device_name="Echo Dot"),
+        # fantasmi senza dispositivo, stesso prefisso nome -> raggruppati
+        state("switch.patio_ingresso", "unavailable",
+              {"restored": True, "friendly_name": "Luci Patio Ingresso"}),
+        state("switch.patio_riavvia", "unavailable",
+              {"restored": True, "friendly_name": "Luci Patio Riavvia"}),
         # batteria scarica critica e media
         state("sensor.blink_cucina_battery", "5",
               {"device_class": "battery", "friendly_name": "Blink Cucina"}),
@@ -72,6 +84,8 @@ def main():
         "unavailable_device:dev1",
         "unknown:sensor.octopus_flex",
         "ghost:automation.vecchia",
+        "ghost_device:dev2",
+        "ghost_prefix:luci patio",
         "battery:sensor.blink_cucina_battery",
         "battery:sensor.telecomando_battery",
         "automation_unavailable:automation.rotta",
@@ -85,6 +99,29 @@ def main():
     assert per_key["battery:sensor.blink_cucina_battery"]["gravita"] == "alta"
     assert per_key["battery:sensor.telecomando_battery"]["gravita"] == "media"
     assert "2 entità" in per_key["unavailable_device:dev1"]["dettaglio"]
+    assert per_key["unavailable_device:dev1"]["entita"] == [
+        "light.vialetto", "sensor.vialetto_power"]
+    # ghost raggruppati: nome dispositivo/prefisso + elenco entita'
+    assert per_key["ghost_device:dev2"]["nome"] == "Echo Dot"
+    assert len(per_key["ghost_device:dev2"]["entita"]) == 2
+    assert per_key["ghost_prefix:luci patio"]["nome"] == "Luci Patio"
+    assert len(per_key["ghost_prefix:luci patio"]["entita"]) == 2
+    # first_seen seminato da last_changed: offline da 8 giorni segnalata
+    # subito, anche senza first_seen precedente
+    assert first_seen["unavailable:light.piantana"] == (
+        NOW - datetime.timedelta(days=8)).isoformat()
+    # first_seen recente ma last_changed vecchio: vince il piu' vecchio
+    _, fs_seed = checks.detect_problems(
+        states, NOW, excluded_entities={"light.esclusa"},
+        first_seen={"unavailable:light.piantana": NOW.isoformat()})
+    assert fs_seed["unavailable:light.piantana"] == (
+        NOW - datetime.timedelta(days=8)).isoformat()
+    # punteggio salute: tetti per fascia
+    assert checks.punteggio_salute([]) == 100
+    assert checks.punteggio_salute(
+        [{"gravita": "bassa"}] * 84) == 84
+    assert checks.punteggio_salute(
+        [{"gravita": "alta"}] * 2 + [{"gravita": "media"}]) == 76
     # ordinamento: prima le gravita' alte
     assert problems[0]["gravita"] == "alta"
 
