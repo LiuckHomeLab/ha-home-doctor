@@ -408,6 +408,72 @@ def main():
     assert "non caricata" in inutilizzate[3]["dettaglio"]
     assert "nessuna entità attiva" in inutilizzate[4]["dettaglio"]
 
+
+    # --- installato ma non usato Marketplace (casi reali) ---
+    def upd(entity_id, title, version="1.0.0", platform="marketplace"):
+        return {"entity_id": entity_id, "title": title,
+                "installed_version": version, "platform": platform}
+
+    update_entities = [
+        upd("update.bill_tracker", "Bill Tracker", "0.22.0"),
+        upd("update.billy", "Billy", "0.22.0"),
+        upd("update.blink_live_view_proxy_update", "Blink Live View Proxy", "1.6.0"),
+        upd("update.blink_live_view_proxy", "Blink Live View Proxy", "1.6.0"),
+        upd("update.midea_air_appliances_lan_update", "Midea Air Appliances (LAN)", "v0.9.8"),
+        upd("update.midea_ac_lan_update", "Midea AC LAN", "v2026.11.0"),
+        upd("update.mosquitto_broker_update", "Mosquitto broker", "7.1.3", "hassio"),
+        upd("update.amira_update", "Amira", "4.8.0", "hassio"),
+        upd("update.ha_benchmark_update", "HA Benchmark", "0.8.3", "hassio"),
+        upd("update.mariadb_update", "MariaDB", "4.0.0", "hassio"),
+        upd("update.home_assistant_matter_hub_update", "Home-Assistant-Matter-Hub", "2.1.0", "hassio"),
+        upd("update.mushroom_update", "Mushroom", "v5.4.0"),
+        upd("update.button_card_update", "button-card", "v7.1.1"),
+        upd("update.card_mod_update", "card-mod", "v4.2.1"),
+        upd("update.alexa_media_player_update", "Alexa Media Player", "v5.24.1"),
+        upd("update.google_home_update", "Google Home", "v1.18.0"),
+        upd("update.home_doctor", "Home Doctor", "v0.5.0"),
+        upd("update.home_assistant_core_update", "Home Assistant Core", "2026.12.2", "hassio"),
+        # firmware dispositivo: mai segnalato
+        upd("update.smart_plug_firmware", "acquario", "8.3.15", "meross_lan"),
+    ]
+    dashboard = ['{"views":[{"cards":[{"type":"custom:mushroom-light-card"},'
+                 '{"type":"custom:button-card"}]}]}']
+    attivi = {"bill_tracker", "blink_liveview_proxy", "midea_ac_lan",
+              "alexa_media", "matter"}
+    mp = checks.detect_marketplace_unused(
+        update_entities, attivi, dashboard, recorder_uses_mariadb=False)
+    mp_keys = {p["key"] for p in mp}
+    assert mp_keys == {
+        "marketplace_unused:duplicato:bill_tracker",
+        "marketplace_unused:duplicato:blinkliveviewproxy",
+        "marketplace_unused:duplicato:midea_lan",
+        "marketplace_unused:addon:mosquittobroker",
+        "marketplace_unused:addon:amira",
+        "marketplace_unused:addon:habenchmark",
+        "marketplace_unused:addon:mariadb",
+        "marketplace_unused:integrazione:googlehome",
+    }, mp_keys
+    assert all(p["tipo"] == "marketplace_unused" and p["gravita"] == "bassa"
+               for p in mp)
+    assert all("Verifica" in p["dettaglio"] or "verifica" in p["dettaglio"]
+               for p in mp)
+    # card usata non segnalata; senza dashboard lette silenzio sulle card
+    mp2 = checks.detect_marketplace_unused(
+        [upd("update.swipe_card_update", "Swipe Card", "v5.0.0")],
+        set(), [])
+    assert mp2 == []
+    mp3 = checks.detect_marketplace_unused(
+        [upd("update.swipe_card_update", "Swipe Card", "v5.0.0")],
+        set(), dashboard)
+    assert [p["key"] for p in mp3] == ["marketplace_unused:card:swipecard"]
+    assert "dashboard lette" in mp3[0]["dettaglio"]
+    # MariaDB ignoto o usato: silenzio; MQTT attivo: silenzio
+    mp4 = checks.detect_marketplace_unused(
+        [upd("update.mariadb_update", "MariaDB", "4.0.0", "hassio"),
+         upd("update.mosquitto_broker_update", "Mosquitto broker", "7.1.3", "hassio")],
+        {"mqtt"}, dashboard, recorder_uses_mariadb=None)
+    assert mp4 == []
+
     print(f"OK: {len(problems)} problemi rilevati come atteso")
     for p in problems:
         print(f" - [{p['gravita']}] {p['tipo']}: {p['nome']} — {p['dettaglio']}")

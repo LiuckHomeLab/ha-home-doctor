@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import json
 import logging
 import os
 from typing import Any
@@ -21,6 +22,7 @@ from .checks import (
     detect_battery_drain,
     detect_broken_references,
     detect_integration_errors,
+    detect_marketplace_unused,
     detect_pending_updates,
     detect_problems,
     detect_unused_integrations,
@@ -36,6 +38,7 @@ from .const import (
     CONF_NOTIFY_TARGETS,
     CONF_STALE_AUTOMATION_DAYS,
     CONF_UNAVAILABLE_HOURS,
+    CONF_MARKETPLACE_UNUSED_ENABLED,
     CONF_UNUSED_INTEGRATIONS_ENABLED,
     CONF_UPDATE_DAYS,
     CONF_WEEKLY_REPORT_DAY,
@@ -45,6 +48,7 @@ from .const import (
     DEFAULT_REFRESH_MINUTES,
     DEFAULT_STALE_AUTOMATION_DAYS,
     DEFAULT_UNAVAILABLE_HOURS,
+    DEFAULT_MARKETPLACE_UNUSED_ENABLED,
     DEFAULT_UNUSED_INTEGRATIONS_ENABLED,
     DEFAULT_UPDATE_DAYS,
     DEFAULT_WEEKLY_REPORT_DAY,
@@ -297,6 +301,64 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         return entries
 
+    def _collect_update_entities(
+        self, states: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Update entity Marketplace/add-on (platform dal registry)."""
+        entity_reg = er.async_get(self.hass)
+        voci: list[dict[str, Any]] = []
+        for state in states:
+            if not state["entity_id"].startswith("update."):
+                continue
+            if state.get("attributes", {}).get("restored"):
+                continue
+            reg_entry = entity_reg.async_get(state["entity_id"])
+            attrs = state.get("attributes", {})
+            voci.append(
+                {
+                    "entity_id": state["entity_id"],
+                    "title": attrs.get("title")
+                    or attrs.get("friendly_name")
+                    or state["entity_id"],
+                    "installed_version": attrs.get("installed_version"),
+                    "platform": reg_entry.platform if reg_entry else None,
+                }
+            )
+        return voci
+
+    async def _collect_dashboard_texts(self) -> list[str]:
+        """Config dashboard Lovelace serializzate (best-effort).
+
+        Legge le dashboard storage (e YAML se il frontend le espone
+        gia' caricate); quelle non leggibili restano fuori e il
+        controllo card dichiara il limite nel dettaglio.
+        """
+        testi: list[str] = []
+        try:
+            lovelace = self.hass.data.get("lovelace")
+            dashboards = getattr(lovelace, "dashboards", None) or {}
+            for dashboard in dashboards.values():
+                try:
+                    config = await dashboard.async_load(False)
+                except Exception:  # noqa: BLE001
+                    continue
+                if config:
+                    testi.append(json.dumps(config))
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Dashboard Lovelace non leggibili", exc_info=True)
+        return testi
+
+    def _recorder_uses_mariadb(self) -> bool | None:
+        """True/False se il recorder usa MariaDB/MySQL, None se ignoto."""
+        try:
+            instance = self.hass.data.get("recorder_instance")
+            db_url = getattr(instance, "db_url", None)
+            if not db_url:
+                return None
+            return "mysql" in str(db_url) or "mariadb" in str(db_url)
+        except Exception:  # noqa: BLE001
+            return None
+
     async def _async_notify(self, title: str, message: str) -> bool:
         targets = self._option(CONF_NOTIFY_TARGETS, [])
         if not targets:
@@ -403,6 +465,28 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             DEFAULT_UNUSED_INTEGRATIONS_ENABLED,
         ):
             problems += detect_unused_integrations(config_entries)
+
+        # Installato ma non usato (Marketplace/add-on/card): prudente,
+        # solo duplicati evidenti e casi con mappa nota.
+        if self._option(
+            CONF_MARKETPLACE_UNUSED_ENABLED,
+            DEFAULT_MARKETPLACE_UNUSED_ENABLED,
+        ):
+            try:
+                active_domains = {
+                    e["domain"]
+                    for e in config_entries
+                    if not e.get("disabled")
+                    and str(e.get("state") or "").lower() == "loaded"
+                }
+                problems += detect_marketplace_unused(
+                    self._collect_update_entities(states),
+                    active_domains,
+                    await self._collect_dashboard_texts(),
+                    recorder_uses_mariadb=self._recorder_uses_mariadb(),
+                )
+            except Exception:  # noqa: BLE001 - controllo opzionale
+                _LOGGER.debug("Controllo Marketplace fallito", exc_info=True)
 
         # Riferimenti rotti nelle automazioni (best-effort: solo
         # automazioni in automations.yaml, package esclusi).

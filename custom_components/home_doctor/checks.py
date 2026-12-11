@@ -904,3 +904,254 @@ def aggiorna_storico_punteggio(
     punti.append({"data": oggi, "punteggio": int(punteggio)})
     punti.sort(key=lambda p: p["data"])
     return punti
+
+
+# ---------------------------------------------------------------------------
+# Installato ma non usato (Marketplace / add-on / card frontend)
+# ---------------------------------------------------------------------------
+#
+# Controllo prudente, gravita' bassa: i dati disponibili (update entity
+# Marketplace/add-on, config entry attive, testo delle dashboard lette)
+# non provano con certezza che qualcosa sia inutile. Si segnalano solo
+# casi con mappa nota o duplicati evidenti; il suggerimento nel pannello
+# invita a verificare prima di rimuovere.
+
+TIPO_MARKETPLACE_UNUSED = "marketplace_unused"
+
+# Titoli di sistema: mai segnalati.
+_TITOLI_SISTEMA = {
+    "homeassistantcore", "homeassistantsupervisor",
+    "homeassistantoperatingsystem", "homedoctor",
+}
+
+# Gruppi di nomi normalizzati che sono la stessa cosa installata due
+# volte (alias noti). Chiave gruppo -> nomi normalizzati.
+_GRUPPI_DUPLICATI_NOTI = {
+    "bill_tracker": {"billtracker", "billy"},
+    "midea_lan": {"mideaairapplianceslan", "mideaaclan"},
+}
+
+# Nome pacchetto normalizzato -> dominio config entry atteso.
+# Solo integrazioni "vere": strumenti frontend/servizio che possono
+# lavorare senza config entry (card-mod, decluttering, ecc.) esclusi.
+_NOME_DOMINIO_NOTO = {
+    "alexamediaplayer": "alexa_media",
+    "automationapi": "automation_api",
+    "billtracker": "bill_tracker",
+    "billy": "bill_tracker",
+    "blinkliveviewproxy": "blink_liveview_proxy",
+    "blueprintstudio": "blueprint_studio",
+    "browsermod": "browser_mod",
+    "cardwalletintegration": "cardwallet",
+    "googleassistantsdkcustom": "google_assistant_sdk_custom",
+    "googlehome": "google_home",
+    "homeconnectdirect": "homeconnect_ws",
+    "homedoctor": "home_doctor",
+    "localthings": "localthings",
+    "localtuya": "localtuya",
+    "merosslan": "meross_lan",
+    "mideaaclan": "midea_ac_lan",
+    "mideaairapplianceslan": "midea_ac_lan",
+    "networkscanner": "network_scanner",
+    "octopusenergyitaly": "octopus_energy_it",
+    "octopusitalytariffe": "octopus_tariffe",
+    "petkit": "petkit",
+    "seritrifiuti": "serit_rifiuti",
+    "uilovelaceminimalist": "ui_lovelace_minimalist",
+}
+
+# Card frontend note: nome pacchetto normalizzato -> prefissi tag
+# cercati come "custom:<tag>" nelle dashboard lette. card-mod esclusa
+# di proposito: agisce via CSS, non compare come tag nelle dashboard.
+_CARD_NOTE = {
+    "apexchartscard": ("apexcharts-card",),
+    "autoentities": ("auto-entities",),
+    "buttoncard": ("button-card",),
+    "declutteringcard": ("decluttering-card",),
+    "entityprogresscard": ("entity-progress-card",),
+    "layoutcard": ("layout-card",),
+    "lightentitycard": ("light-entity-card",),
+    "minigraphcard": ("mini-graph-card",),
+    "minimediaplayer": ("mini-media-player",),
+    "mushroom": ("mushroom-",),
+    "rgblightcard": ("rgb-light-card",),
+    "simpleweathercard": ("simple-weather-card",),
+    "stackincard": ("stack-in-card",),
+    "swipecard": ("swipe-card",),
+    "tabbedcard": ("tabbed-card",),
+    "verticalstackincard": ("vertical-stack-in-card",),
+    "washingmachineanimatedcard": ("washing-machine-animated-card",),
+}
+
+# Add-on con dipendenza certa da un dominio attivo.
+_ADDON_DOMINIO_RICHIESTO = {
+    "mosquittobroker": ("mqtt", "l'integrazione MQTT non è attiva"),
+    "homeassistantmatterhub": ("matter", "l'integrazione Matter non è attiva"),
+}
+# Add-on strumento di prova/diagnostica: segnalati come da verificare.
+_ADDON_STRUMENTO = {"amira", "habenchmark"}
+
+
+def _normalizza_nome(nome: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(nome or "").lower())
+
+
+def detect_marketplace_unused(
+    update_entities: list[dict[str, Any]],
+    active_domains: set[str] | None = None,
+    dashboard_texts: list[str] | None = None,
+    *,
+    recorder_uses_mariadb: bool | None = None,
+) -> list[dict[str, Any]]:
+    """Pacchetti Marketplace/add-on/card installati ma (forse) non usati.
+
+    update_entities: [{entity_id, title|name, installed_version,
+    platform}] — solo platform marketplace/hassio (o assente nei test);
+    le update entity firmware dei dispositivi sono ignorate.
+    active_domains: domini con config entry caricata e non disabilitata.
+    dashboard_texts: config dashboard serializzate che e' stato
+    possibile leggere; se vuota/None le card non vengono segnalate
+    (nessuna evidenza). Le dashboard YAML non lette restano un limite:
+    il dettaglio dice "non trovata nelle dashboard lette".
+    recorder_uses_mariadb: True/False se noto, None se ignoto.
+    """
+    active_domains = active_domains or set()
+    problems: list[dict[str, Any]] = []
+    segnalati: set[str] = set()  # nomi normalizzati gia' segnalati
+
+    voci: list[dict[str, Any]] = []
+    for voce in update_entities or []:
+        platform = voce.get("platform")
+        if platform and platform not in ("marketplace", "hassio"):
+            continue  # firmware dispositivo ecc.
+        titolo = voce.get("title") or voce.get("name") or voce.get("entity_id")
+        norm = _normalizza_nome(titolo)
+        if not norm or norm in _TITOLI_SISTEMA:
+            continue
+        voci.append({**voce, "_titolo": str(titolo), "_norm": norm})
+
+    def aggiungi(chiave: str, voce: dict[str, Any], dettaglio: str,
+                 entita: list[str] | None = None) -> None:
+        problems.append(
+            _problema(
+                key=f"marketplace_unused:{chiave}",
+                tipo=TIPO_MARKETPLACE_UNUSED,
+                entity_id=voce.get("entity_id") or "update.marketplace",
+                nome=voce["_titolo"],
+                dettaglio=dettaglio,
+                gravita=GRAVITA_BASSA,
+                entita=entita or [voce["entity_id"]],
+            )
+        )
+
+    # 1) Duplicati evidenti: stesso titolo, o alias noti installati
+    #    entrambi (anche con versioni uguali, caso Bill Tracker/Billy).
+    per_titolo: dict[str, list[dict[str, Any]]] = {}
+    for voce in voci:
+        per_titolo.setdefault(voce["_norm"], []).append(voce)
+    for norm, gruppo in per_titolo.items():
+        if len(gruppo) > 1:
+            aggiungi(
+                f"duplicato:{norm}",
+                gruppo[0],
+                "Installato due volte: compaiono "
+                f"{len(gruppo)} voci di aggiornamento con lo stesso nome. "
+                "Verifica prima di rimuovere una delle due",
+                entita=[v["entity_id"] for v in gruppo],
+            )
+            segnalati.add(norm)
+    for gruppo_id, nomi in _GRUPPI_DUPLICATI_NOTI.items():
+        presenti = [v for v in voci if v["_norm"] in nomi]
+        nomi_presenti = {v["_norm"] for v in presenti}
+        if len(nomi_presenti) > 1:
+            titoli = " e ".join(sorted({v["_titolo"] for v in presenti}))
+            versioni = {
+                str(v.get("installed_version"))
+                for v in presenti if v.get("installed_version")
+            }
+            extra = (
+                f" (stessa versione {next(iter(versioni))})"
+                if len(versioni) == 1 else ""
+            )
+            aggiungi(
+                f"duplicato:{gruppo_id}",
+                presenti[0],
+                f"Possibile duplicato: {titoli} sembrano la stessa cosa "
+                f"installata due volte{extra}. Verifica prima di "
+                "rimuovere una delle due",
+                entita=[v["entity_id"] for v in presenti],
+            )
+            segnalati |= nomi_presenti
+
+    testo_dashboard = "\n".join(dashboard_texts or []).lower()
+    dashboard_lette = bool(dashboard_texts)
+
+    for voce in voci:
+        norm = voce["_norm"]
+        if norm in segnalati:
+            continue
+
+        # 2) Card frontend mai citate nelle dashboard lette.
+        if norm in _CARD_NOTE:
+            if not dashboard_lette:
+                continue  # nessuna evidenza: silenzio
+            if any(
+                f"custom:{tag}" in testo_dashboard
+                for tag in _CARD_NOTE[norm]
+            ):
+                continue
+            aggiungi(
+                f"card:{norm}",
+                voce,
+                "Card installata ma non trovata nelle dashboard lette: "
+                "potrebbe stare in una dashboard YAML non letta. "
+                "Verifica prima di rimuovere",
+            )
+            segnalati.add(norm)
+            continue
+
+        # 3) Add-on con dipendenza certa non soddisfatta / strumenti.
+        if norm in _ADDON_DOMINIO_RICHIESTO:
+            dominio, motivo = _ADDON_DOMINIO_RICHIESTO[norm]
+            if dominio not in active_domains:
+                aggiungi(
+                    f"addon:{norm}",
+                    voce,
+                    f"Add-on installato ma {motivo}: potrebbe non servire. "
+                    "Verifica prima di rimuovere",
+                )
+                segnalati.add(norm)
+            continue
+        if norm == "mariadb":
+            if recorder_uses_mariadb is False:
+                aggiungi(
+                    "addon:mariadb",
+                    voce,
+                    "Add-on installato ma il recorder non usa MariaDB: "
+                    "potrebbe girare a vuoto. Verifica prima di rimuovere",
+                )
+                segnalati.add(norm)
+            continue
+        if norm in _ADDON_STRUMENTO:
+            aggiungi(
+                f"addon:{norm}",
+                voce,
+                "Add-on strumento di prova/diagnostica installato: "
+                "verifica se serve ancora prima di rimuovere",
+            )
+            segnalati.add(norm)
+            continue
+
+        # 4) Integrazione Marketplace senza config entry attiva
+        #    (solo mappa nome->dominio nota; se incerto, silenzio).
+        dominio = _NOME_DOMINIO_NOTO.get(norm)
+        if dominio and dominio not in active_domains:
+            aggiungi(
+                f"integrazione:{norm}",
+                voce,
+                "Installata dal Marketplace ma nessuna configurazione "
+                "attiva trovata: verifica prima di rimuovere",
+            )
+            segnalati.add(norm)
+
+    return problems

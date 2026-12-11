@@ -23,6 +23,7 @@ quando compare un problema nuovo.
 | Riferimenti rotti | Automazioni che citano entità inesistenti o destinatari notifica segnaposto (es. `TUO_TELEFONO`) |
 | Integrazioni in errore | Integrazioni che non si caricano o riprovano da tempo |
 | Integrazioni morte o inutilizzate | Integrazioni disabilitate con entità residue, configurate ma non caricate senza entità attive, o caricate con tutte le entità disabilitate (disattivabile in configurazione) |
+| Installato ma non usato (Marketplace) | Duplicati evidenti, card frontend mai citate nelle dashboard lette, add-on senza integrazione attiva e integrazioni Marketplace senza configurazione attiva (disattivabile in configurazione) |
 | Aggiornamenti in attesa | Aggiornamenti disponibili da oltre N giorni (predefinito 14, 0 = disattivo) |
 | Batterie in calo rapido | Batterie sopra soglia ma in calo tale da esaurirsi entro circa un mese |
 
@@ -34,6 +35,17 @@ sistema senza entità per design (backup, analytics, marketplace,
 Supervisor, recorder, frontend e simili) e non duplica le integrazioni
 già segnalate in errore. Un'integrazione caricata senza entità (es.
 strumenti frontend o di servizio) non viene segnalata.
+
+Il controllo Marketplace è volutamente prudente (gravità bassa,
+"verifica prima di rimuovere"): segnala solo duplicati evidenti
+(stesso nome, o alias noti come Bill Tracker/Billy), card frontend
+note non trovate nelle dashboard che è stato possibile leggere,
+add-on con dipendenza certa non attiva (es. Mosquitto senza MQTT,
+MariaDB se il recorder non la usa) e integrazioni Marketplace note
+senza configurazione attiva. Limiti: le dashboard YAML non lette
+possono contenere card segnalate come inutilizzate; `card-mod` non è
+segnalabile perché agisce via CSS; pacchetti sconosciuti alla mappa
+nome→dominio/tag non vengono segnalati. Nessuna rimozione automatica.
 
 ## Entità create
 

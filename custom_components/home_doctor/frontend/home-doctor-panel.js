@@ -1,4 +1,4 @@
-// Home Doctor Panel v0.4.0 — pannello sidebar incluso nell'integrazione.
+// Home Doctor Panel v0.5.0 — pannello sidebar incluso nell'integrazione.
 // Punteggio salute casa con storico, card per categoria cliccabili,
 // filtri per gravità, ricerca, problemi come card raggruppate per tipo,
 // azioni rapide (apri entità/automazione, disattiva) e problemi ignorati.
@@ -39,7 +39,7 @@ const CATEGORIE = [
     label: "Sistema",
     icon: "mdi:cog-outline",
     color: "var(--primary-color, #03a9f4)",
-    tipi: ["integration_error", "integration_unused", "update_pending"],
+    tipi: ["integration_error", "integration_unused", "marketplace_unused", "update_pending"],
   },
   {
     id: "fantasmi",
@@ -109,6 +109,12 @@ const TIPI = {
     icon: "mdi:puzzle-remove-outline",
     suggerimento:
       "Rimuovila da Impostazioni → Dispositivi e servizi se non la usi più: libererai anche le sue entità residue.",
+  },
+  marketplace_unused: {
+    label: "Installato ma non usato (Marketplace)",
+    icon: "mdi:package-variant-remove",
+    suggerimento:
+      "Sembra installato ma non usato (duplicato, card mai citata nelle dashboard lette o add-on senza integrazione attiva): verifica prima di rimuovere dal Marketplace.",
   },
   update_pending: {
     label: "Aggiornamenti in attesa",

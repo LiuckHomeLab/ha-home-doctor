@@ -17,6 +17,7 @@ from .const import (
     CONF_NOTIFY_TARGETS,
     CONF_STALE_AUTOMATION_DAYS,
     CONF_UNAVAILABLE_HOURS,
+    CONF_MARKETPLACE_UNUSED_ENABLED,
     CONF_UNUSED_INTEGRATIONS_ENABLED,
     CONF_UPDATE_DAYS,
     CONF_WEEKLY_REPORT_DAY,
@@ -25,6 +26,7 @@ from .const import (
     DEFAULT_BATTERY_THRESHOLD,
     DEFAULT_STALE_AUTOMATION_DAYS,
     DEFAULT_UNAVAILABLE_HOURS,
+    DEFAULT_MARKETPLACE_UNUSED_ENABLED,
     DEFAULT_UNUSED_INTEGRATIONS_ENABLED,
     DEFAULT_UPDATE_DAYS,
     DEFAULT_WEEKLY_REPORT_DAY,
@@ -99,6 +101,13 @@ def _schema(defaults: dict[str, Any]) -> vol.Schema:
                 ),
             ): selector.BooleanSelector(),
             vol.Required(
+                CONF_MARKETPLACE_UNUSED_ENABLED,
+                default=defaults.get(
+                    CONF_MARKETPLACE_UNUSED_ENABLED,
+                    DEFAULT_MARKETPLACE_UNUSED_ENABLED,
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
                 CONF_UPDATE_DAYS,
                 default=defaults.get(CONF_UPDATE_DAYS, DEFAULT_UPDATE_DAYS),
             ): _number(0, 365, "giorni"),
@@ -161,6 +170,10 @@ def _data(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_UNUSED_INTEGRATIONS_ENABLED: user_input.get(
             CONF_UNUSED_INTEGRATIONS_ENABLED,
             DEFAULT_UNUSED_INTEGRATIONS_ENABLED,
+        ),
+        CONF_MARKETPLACE_UNUSED_ENABLED: user_input.get(
+            CONF_MARKETPLACE_UNUSED_ENABLED,
+            DEFAULT_MARKETPLACE_UNUSED_ENABLED,
         ),
         CONF_UPDATE_DAYS: user_input.get(CONF_UPDATE_DAYS, DEFAULT_UPDATE_DAYS),
         CONF_WEEKLY_REPORT_ENABLED: user_input.get(

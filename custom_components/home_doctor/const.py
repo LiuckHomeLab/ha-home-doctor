@@ -10,6 +10,7 @@ CONF_NOTIFY_ENABLED = "notify_enabled"
 CONF_NOTIFY_TARGETS = "notify_targets"
 CONF_UPDATE_DAYS = "update_days"
 CONF_UNUSED_INTEGRATIONS_ENABLED = "unused_integrations_enabled"
+CONF_MARKETPLACE_UNUSED_ENABLED = "marketplace_unused_enabled"
 CONF_WEEKLY_REPORT_ENABLED = "weekly_report_enabled"
 CONF_WEEKLY_REPORT_DAY = "weekly_report_day"
 CONF_WEEKLY_REPORT_TIME = "weekly_report_time"
@@ -32,6 +33,7 @@ DEFAULT_STALE_AUTOMATION_DAYS = 90
 DEFAULT_REFRESH_MINUTES = 30
 DEFAULT_UPDATE_DAYS = 14
 DEFAULT_UNUSED_INTEGRATIONS_ENABLED = True
+DEFAULT_MARKETPLACE_UNUSED_ENABLED = True
 DEFAULT_WEEKLY_REPORT_DAY = "6"  # domenica (0=lunedi')
 DEFAULT_WEEKLY_REPORT_TIME = "10:00:00"
 
@@ -42,7 +44,7 @@ PANEL_ELEMENT = "home-doctor-panel"
 FRONTEND_URL = "/home_doctor"
 CARD_URL = "/home_doctor/home-doctor-card.js"
 PANEL_URL = "/home_doctor/home-doctor-panel.js"
-FRONTEND_VERSION = "0.4.0"
+FRONTEND_VERSION = "0.5.0"
 
 NOTIFY_TITLE = "🩺 Home Doctor"
 
@@ -59,6 +61,7 @@ TIPO_LABELS = {
     "update_pending": "Aggiornamenti in attesa",
     "battery_draining": "Batterie in calo rapido",
     "integration_unused": "Integrazioni morte o inutilizzate",
+    "marketplace_unused": "Installato ma non usato (Marketplace)",
 }
 
 
