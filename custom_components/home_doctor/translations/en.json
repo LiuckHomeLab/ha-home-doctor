@@ -1,0 +1,40 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Home Doctor",
+        "description": "Home Doctor checks your home's health: unreachable entities, low batteries, stale automations and more. Problems appear in the Home Doctor sidebar panel.",
+        "data": {
+          "unavailable_hours": "Hours before reporting an unreachable entity",
+          "battery_threshold": "Low battery threshold",
+          "stale_automation_days": "Days before reporting a stale automation (0 = off)",
+          "excluded_entities": "Entities to ignore",
+          "notify_enabled": "Notify new problems",
+          "notify_targets": "Notification recipients"
+        }
+      }
+    },
+    "error": {
+      "notify_targets_required": "Choose at least one notification recipient, or disable notifications."
+    },
+    "abort": {
+      "already_configured": "Home Doctor is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Home Doctor",
+        "description": "Change thresholds, exclusions and notifications.",
+        "data": {
+          "unavailable_hours": "Hours before reporting an unreachable entity",
+          "battery_threshold": "Low battery threshold",
+          "stale_automation_days": "Days before reporting a stale automation (0 = off)",
+          "excluded_entities": "Entities to ignore",
+          "notify_enabled": "Notify new problems",
+          "notify_targets": "Notification recipients"
+        }
+      }
+    }
+  }
+}
