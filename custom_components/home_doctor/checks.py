@@ -414,25 +414,100 @@ def sort_problems(problems: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # Riferimenti rotti nelle automazioni
 # ---------------------------------------------------------------------------
 
-_ENTITY_RE = re.compile(r"\b([a-z][a-z0-9_]*\.[a-z0-9_]+)\b")
+_ENTITY_RE = re.compile(
+    r"(?<![\w.])([a-z][a-z0-9_]*\.[a-z0-9_]+)(?!\.[a-z0-9_])"
+)
+_ENTITY_FULL_RE = re.compile(r"[a-z][a-z0-9_]*\.[a-z0-9_]+")
 _PLACEHOLDER_RE = re.compile(
     r"(TUO_|YOUR_|PLACEHOLDER|XXX|TODO|CHANGE_?ME)", re.IGNORECASE
 )
-# Domini che compaiono nei template ma non sono entita' reali da verificare.
-_DOMINI_NON_ENTITA = {
-    "states", "state_attr", "is_state", "now", "utcnow", "today_at",
-    "as_timestamp", "float", "int", "bool", "string", "list", "dict",
+# Solo i domini entita' noti di Home Assistant possono formare un
+# riferimento verificabile. In particolare, accessi ad attributi di
+# variabili template (today.condition, data.action, item.summary) e
+# nomi pacchetto (com.fracarro) non sono entity_id.
+_DOMINI_ENTITA = {
+    "air_quality", "alarm_control_panel", "assist_satellite",
+    "automation", "binary_sensor", "button", "calendar", "camera",
+    "climate", "conversation", "counter", "cover", "date", "datetime",
+    "device", "device_tracker", "event", "fan", "geo_location", "group",
+    "humidifier", "image", "input_boolean", "input_button",
+    "input_datetime", "input_number", "input_select", "input_text",
+    "lawn_mower", "light", "lock", "media_player", "notify", "number",
+    "persistent_notification", "person", "remote", "scene", "schedule",
+    "script", "select", "sensor", "siren", "stt", "sun", "switch", "tag",
+    "text", "time", "timer", "todo", "tts", "update", "vacuum", "valve",
+    "wake_word", "water_heater", "weather", "zone",
 }
+# Radici sempre disponibili nei template delle automazioni: non sono
+# domini, anche quando l'accesso successivo ha la forma dominio.oggetto.
+_RADICI_TEMPLATE = {"trigger", "this", "repeat", "namespace"}
+_HASH_32_RE = re.compile(r"[0-9a-fA-F]{32}")
+_UUID_RE = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+_TEMPLATE_VAR_RE = re.compile(
+    r"{%-?\s*(?:set|for)\s+"
+    r"([A-Za-z_][A-Za-z0-9_]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*)"
+)
+
+
+def _variabili_definite(config: Any) -> set[str]:
+    """Nomi definiti da variables/response_variable/template locali."""
+    definite: set[str] = set()
+
+    def raccogli(node: Any) -> None:
+        if isinstance(node, dict):
+            variabili = node.get("variables")
+            if isinstance(variabili, dict):
+                definite.update(
+                    nome for nome in variabili if isinstance(nome, str)
+                )
+            risposta = node.get("response_variable")
+            if isinstance(risposta, str) and risposta.strip():
+                definite.add(risposta.strip())
+            elif isinstance(risposta, dict):
+                definite.update(
+                    nome for nome in risposta if isinstance(nome, str)
+                )
+            for valore in node.values():
+                raccogli(valore)
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                raccogli(item)
+        elif isinstance(node, str):
+            for gruppo in _TEMPLATE_VAR_RE.findall(node):
+                definite.update(
+                    nome.strip() for nome in gruppo.split(",") if nome.strip()
+                )
+
+    raccogli(config)
+    return definite
+
+
+def _riferimento_entita_valido(
+    riferimento: str, radici_escluse: set[str]
+) -> bool:
+    """True se ha forma entity_id e dominio HA noto/non shadowato."""
+    if _HASH_32_RE.fullmatch(riferimento) or _UUID_RE.fullmatch(riferimento):
+        return False
+    if not _ENTITY_FULL_RE.fullmatch(riferimento):
+        return False
+    dominio = riferimento.split(".", 1)[0]
+    return dominio in _DOMINI_ENTITA and dominio not in radici_escluse
 
 
 def extract_references(config: Any) -> tuple[set[str], set[str]]:
     """Estrae (entity_id citati, destinatari notify) da una config.
 
     Ricorsivo su dict/list/str: chiavi entity_id (str o lista), servizi
-    notify.* e pattern entity_id dentro template/stringhe.
+    notify.* e pattern entity_id dentro template/stringhe. I pattern
+    sono accettati solo per domini Home Assistant noti e mai quando la
+    radice e' una variabile template nota o definita nell'automazione.
     """
     entities: set[str] = set()
     notify_targets: set[str] = set()
+    radici_escluse = _RADICI_TEMPLATE | _variabili_definite(config)
 
     def visita(node: Any, chiave: str | None = None) -> None:
         if isinstance(node, dict):
@@ -447,14 +522,16 @@ def extract_references(config: Any) -> tuple[set[str], set[str]]:
         elif isinstance(node, str):
             if chiave in ("service", "action"):
                 return  # nome di servizio, non un'entita'
-            if chiave == "entity_id":
-                entities.add(node.strip())
+            valore = node.strip()
+            if chiave == "entity_id" and _riferimento_entita_valido(
+                valore, radici_escluse
+            ):
+                entities.add(valore)
             for match in _ENTITY_RE.findall(node):
-                dominio = match.split(".", 1)[0]
-                if dominio not in _DOMINI_NON_ENTITA:
+                if _riferimento_entita_valido(match, radici_escluse):
                     entities.add(match)
-            if node.startswith("notify."):
-                notify_targets.add(node.strip())
+            if valore.startswith("notify."):
+                notify_targets.add(valore)
 
     visita(config)
     entities.discard("")
