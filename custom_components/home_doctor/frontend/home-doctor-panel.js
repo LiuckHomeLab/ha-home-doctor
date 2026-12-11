@@ -1,4 +1,4 @@
-// Home Doctor Panel v0.3.0 — pannello sidebar incluso nell'integrazione.
+// Home Doctor Panel v0.4.0 — pannello sidebar incluso nell'integrazione.
 // Punteggio salute casa con storico, card per categoria cliccabili,
 // filtri per gravità, ricerca, problemi come card raggruppate per tipo,
 // azioni rapide (apri entità/automazione, disattiva) e problemi ignorati.
@@ -39,7 +39,7 @@ const CATEGORIE = [
     label: "Sistema",
     icon: "mdi:cog-outline",
     color: "var(--primary-color, #03a9f4)",
-    tipi: ["integration_error", "update_pending"],
+    tipi: ["integration_error", "integration_unused", "update_pending"],
   },
   {
     id: "fantasmi",
@@ -103,6 +103,12 @@ const TIPI = {
     icon: "mdi:alert-decagram-outline",
     suggerimento:
       "L'integrazione non si è caricata correttamente: controlla i registri e prova a ricaricarla da Impostazioni → Dispositivi e servizi.",
+  },
+  integration_unused: {
+    label: "Integrazioni morte o inutilizzate",
+    icon: "mdi:puzzle-remove-outline",
+    suggerimento:
+      "Rimuovila da Impostazioni → Dispositivi e servizi se non la usi più: libererai anche le sue entità residue.",
   },
   update_pending: {
     label: "Aggiornamenti in attesa",

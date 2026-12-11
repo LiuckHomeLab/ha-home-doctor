@@ -1,4 +1,4 @@
-// Home Doctor Card v0.3.0 — riepilogo salute casa per le dashboard.
+// Home Doctor Card v0.4.0 — riepilogo salute casa per le dashboard.
 // Configurazione:
 //   type: custom:home-doctor-card
 //   entity: sensor.home_doctor_problemi   # opzionale
@@ -46,7 +46,7 @@ const CATEGORIE_CARD = [
   {
     label: "Sistema",
     icon: "mdi:cog-outline",
-    tipi: ["integration_error", "update_pending"],
+    tipi: ["integration_error", "integration_unused", "update_pending"],
   },
   { label: "Fantasmi", icon: "mdi:ghost-outline", tipi: ["ghost"] },
 ];

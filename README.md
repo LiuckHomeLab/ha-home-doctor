@@ -22,11 +22,18 @@ quando compare un problema nuovo.
 | Automazioni ferme | Automazioni non scattate da oltre N giorni (predefinito 90, 0 = disattivo) |
 | Riferimenti rotti | Automazioni che citano entità inesistenti o destinatari notifica segnaposto (es. `TUO_TELEFONO`) |
 | Integrazioni in errore | Integrazioni che non si caricano o riprovano da tempo |
+| Integrazioni morte o inutilizzate | Integrazioni disabilitate con entità residue, configurate ma non caricate senza entità attive, o caricate con tutte le entità disabilitate (disattivabile in configurazione) |
 | Aggiornamenti in attesa | Aggiornamenti disponibili da oltre N giorni (predefinito 14, 0 = disattivo) |
 | Batterie in calo rapido | Batterie sopra soglia ma in calo tale da esaurirsi entro circa un mese |
 
 Ogni problema ha gravità (alta/media/bassa), dettaglio e da quando è
 presente. Le entità rumorose si possono escludere in configurazione.
+
+Il controllo delle integrazioni inutilizzate esclude i domini core/di
+sistema senza entità per design (backup, analytics, marketplace,
+Supervisor, recorder, frontend e simili) e non duplica le integrazioni
+già segnalate in errore. Un'integrazione caricata senza entità (es.
+strumenti frontend o di servizio) non viene segnalata.
 
 ## Entità create
 

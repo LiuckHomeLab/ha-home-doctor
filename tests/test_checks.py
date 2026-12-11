@@ -337,6 +337,77 @@ def main():
     assert storia2[-1] == {"data": "2026-12-11", "punteggio": 90}
     assert len(storia2) == 2
 
+    # --- integrazioni morte/inutilizzate (casi reali) ---
+    entries = [
+        # Blink ufficiale disabilitata, 87 entita' residue
+        {"domain": "blink", "title": "blink", "entry_id": "e1",
+         "state": "not_loaded", "disabled_by": "user",
+         "entities_total": 87, "entities_enabled": 0,
+         "entities_disabled": 87},
+        # SmartThings disabilitata, 33 residue
+        {"domain": "smartthings", "title": "Casa", "entry_id": "e2",
+         "state": "not_loaded", "disabled": True,
+         "entities_total": 33, "entities_enabled": 0,
+         "entities_disabled": 33},
+        # Home Connect ufficiale non caricata, tutte disabilitate
+        {"domain": "home_connect", "title": "Home Connect", "entry_id": "e3",
+         "state": "not_loaded", "disabled": False,
+         "entities_total": 27, "entities_enabled": 0,
+         "entities_disabled": 27},
+        # MQTT configurata, non caricata, 0 entita'
+        {"domain": "mqtt", "title": "MQTT", "entry_id": "e4",
+         "state": "not_loaded", "disabled": False,
+         "entities_total": 0, "entities_enabled": 0,
+         "entities_disabled": 0},
+        # caricata ma tutte le entita' disabilitate
+        {"domain": "co2signal", "title": "Electricity Maps", "entry_id": "e5",
+         "state": "loaded", "disabled": False,
+         "entities_total": 2, "entities_enabled": 0,
+         "entities_disabled": 2},
+        # sana: caricata con entita' attive
+        {"domain": "meross_lan", "title": "Basculante", "entry_id": "e6",
+         "state": "loaded", "disabled": False,
+         "entities_total": 10, "entities_enabled": 8,
+         "entities_disabled": 2},
+        # sana: caricata senza entita' (strumento di servizio)
+        {"domain": "automation_api", "title": "Automation API",
+         "entry_id": "e7", "state": "loaded", "disabled": False,
+         "entities_total": 0, "entities_enabled": 0,
+         "entities_disabled": 0},
+        # sistema escluso anche se disabilitato con residue
+        {"domain": "backup", "title": "Backup", "entry_id": "e8",
+         "state": "not_loaded", "disabled": True,
+         "entities_total": 6, "entities_enabled": 0,
+         "entities_disabled": 6},
+        {"domain": "marketplace", "title": "", "entry_id": "e9",
+         "state": "loaded", "disabled": False,
+         "entities_total": 80, "entities_enabled": 0,
+         "entities_disabled": 80},
+        # in errore: coperto da integration_error, non duplicare
+        {"domain": "shelly", "title": "shellydimmer2", "entry_id": "e10",
+         "state": "setup_retry", "disabled": False,
+         "entities_total": 7, "entities_enabled": 0,
+         "entities_disabled": 7},
+        # disabilitata senza residue: scelta dell'utente, silenzio
+        {"domain": "bring", "title": "Bring", "entry_id": "e11",
+         "state": "not_loaded", "disabled": True,
+         "entities_total": 0, "entities_enabled": 0,
+         "entities_disabled": 0},
+    ]
+    inutilizzate = checks.detect_unused_integrations(entries)
+    assert [p["key"] for p in inutilizzate] == [
+        "integration_unused:blink:e1",
+        "integration_unused:smartthings:e2",
+        "integration_unused:home_connect:e3",
+        "integration_unused:mqtt:e4",
+        "integration_unused:co2signal:e5",
+    ], inutilizzate
+    assert all(p["tipo"] == "integration_unused" and p["gravita"] == "bassa"
+               for p in inutilizzate)
+    assert "87 entità residue" in inutilizzate[0]["dettaglio"]
+    assert "non caricata" in inutilizzate[3]["dettaglio"]
+    assert "nessuna entità attiva" in inutilizzate[4]["dettaglio"]
+
     print(f"OK: {len(problems)} problemi rilevati come atteso")
     for p in problems:
         print(f" - [{p['gravita']}] {p['tipo']}: {p['nome']} — {p['dettaglio']}")

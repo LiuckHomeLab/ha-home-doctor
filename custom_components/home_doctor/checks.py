@@ -23,6 +23,7 @@ TIPO_BROKEN_REFERENCE = "broken_reference"
 TIPO_INTEGRATION_ERROR = "integration_error"
 TIPO_UPDATE_PENDING = "update_pending"
 TIPO_BATTERY_DRAINING = "battery_draining"
+TIPO_INTEGRATION_UNUSED = "integration_unused"
 
 GRAVITA_ALTA = "alta"
 GRAVITA_MEDIA = "media"
@@ -695,6 +696,63 @@ def detect_pending_updates(
         if not k.startswith("update:") or k in visti
     }
     return problems, first_seen
+
+
+# Domini core/di sistema senza entita' per design (o con entita' di
+# servizio): mai segnalati come inutilizzati.
+DOMINI_SISTEMA_ESCLUSI = {
+    "home_doctor", "marketplace", "hassio", "backup", "analytics",
+    "go2rtc", "frontend", "http", "websocket_api", "lovelace",
+    "recorder", "history", "logbook", "system_health", "diagnostics",
+    "repairs", "energy", "person", "zone", "sun", "tag", "conversation",
+}
+
+
+def detect_unused_integrations(
+    entries: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Config entry morte o inutilizzate.
+
+    entries: [{domain, title, entry_id, state, disabled|disabled_by,
+               entities_total, entities_enabled, entities_disabled}]
+    Non duplica integration_error: gli stati di errore sono saltati.
+    """
+    problems: list[dict[str, Any]] = []
+    for entry in entries:
+        domain = entry.get("domain") or ""
+        if domain in DOMINI_SISTEMA_ESCLUSI:
+            continue
+        stato = str(entry.get("state") or "").split(".")[-1].lower()
+        if stato in _STATI_ENTRY_ERRORE:
+            continue  # gia' coperto da integration_error
+        disabilitata = bool(entry.get("disabled") or entry.get("disabled_by"))
+        totale = int(entry.get("entities_total") or 0)
+        abilitate = int(entry.get("entities_enabled") or 0)
+        if disabilitata:
+            if totale == 0:
+                continue
+            dettaglio = (
+                f"Integrazione disabilitata con {totale} entità residue: "
+                "rimuovila se non la usi più"
+            )
+        elif stato == "not_loaded" and abilitate == 0:
+            dettaglio = "Configurata ma non caricata e senza entità attive"
+        elif stato == "loaded" and totale > 0 and abilitate == 0:
+            dettaglio = "Caricata ma nessuna entità attiva"
+        else:
+            continue
+        problems.append(
+            _problema(
+                key=f"integration_unused:{domain}:{entry.get('entry_id', '')}",
+                tipo=TIPO_INTEGRATION_UNUSED,
+                entity_id=f"config_entry.{domain}",
+                nome=entry.get("title") or domain or "Integrazione",
+                dettaglio=dettaglio,
+                gravita=GRAVITA_BASSA,
+                entita=[],
+            )
+        )
+    return problems
 
 
 # ---------------------------------------------------------------------------

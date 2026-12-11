@@ -23,6 +23,7 @@ from .checks import (
     detect_integration_errors,
     detect_pending_updates,
     detect_problems,
+    detect_unused_integrations,
     filter_ignored,
     punteggio_salute,
     sort_problems,
@@ -35,6 +36,7 @@ from .const import (
     CONF_NOTIFY_TARGETS,
     CONF_STALE_AUTOMATION_DAYS,
     CONF_UNAVAILABLE_HOURS,
+    CONF_UNUSED_INTEGRATIONS_ENABLED,
     CONF_UPDATE_DAYS,
     CONF_WEEKLY_REPORT_DAY,
     CONF_WEEKLY_REPORT_ENABLED,
@@ -43,6 +45,7 @@ from .const import (
     DEFAULT_REFRESH_MINUTES,
     DEFAULT_STALE_AUTOMATION_DAYS,
     DEFAULT_UNAVAILABLE_HOURS,
+    DEFAULT_UNUSED_INTEGRATIONS_ENABLED,
     DEFAULT_UPDATE_DAYS,
     DEFAULT_WEEKLY_REPORT_DAY,
     DEFAULT_WEEKLY_REPORT_TIME,
@@ -250,10 +253,33 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return automations
 
     def _collect_config_entries(self) -> list[dict[str, Any]]:
+        # Conteggi entita' registry per config entry (totale/abilitate/
+        # disabilitate), per il controllo integrazioni inutilizzate.
+        conteggi: dict[str, dict[str, int]] = {}
+        try:
+            entity_reg = er.async_get(self.hass)
+            for reg_entry in entity_reg.entities.values():
+                entry_id = getattr(reg_entry, "config_entry_id", None)
+                if not entry_id:
+                    continue
+                c = conteggi.setdefault(
+                    entry_id, {"totale": 0, "abilitate": 0, "disabilitate": 0}
+                )
+                c["totale"] += 1
+                if reg_entry.disabled_by is not None:
+                    c["disabilitate"] += 1
+                else:
+                    c["abilitate"] += 1
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Registry entita' non leggibile", exc_info=True)
         entries: list[dict[str, Any]] = []
         for entry in self.hass.config_entries.async_entries():
             if entry.domain == DOMAIN:
                 continue
+            c = conteggi.get(
+                entry.entry_id,
+                {"totale": 0, "abilitate": 0, "disabilitate": 0},
+            )
             entries.append(
                 {
                     "domain": entry.domain,
@@ -261,6 +287,12 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "entry_id": entry.entry_id,
                     "state": getattr(entry.state, "name", str(entry.state)),
                     "disabled": entry.disabled_by is not None,
+                    "disabled_by": (
+                        str(entry.disabled_by) if entry.disabled_by else None
+                    ),
+                    "entities_total": c["totale"],
+                    "entities_enabled": c["abilitate"],
+                    "entities_disabled": c["disabilitate"],
                 }
             )
         return entries
@@ -363,8 +395,14 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             excluded_entities=excluded,
         )
 
-        # Integrazioni in errore.
-        problems += detect_integration_errors(self._collect_config_entries())
+        # Integrazioni in errore e morte/inutilizzate.
+        config_entries = self._collect_config_entries()
+        problems += detect_integration_errors(config_entries)
+        if self._option(
+            CONF_UNUSED_INTEGRATIONS_ENABLED,
+            DEFAULT_UNUSED_INTEGRATIONS_ENABLED,
+        ):
+            problems += detect_unused_integrations(config_entries)
 
         # Riferimenti rotti nelle automazioni (best-effort: solo
         # automazioni in automations.yaml, package esclusi).
