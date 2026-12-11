@@ -1,0 +1,17 @@
+{
+  "domain": "home_doctor",
+  "name": "Home Doctor",
+  "after_dependencies": [
+    "frontend",
+    "http"
+  ],
+  "codeowners": [
+    "@LiuckHomeLab"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/LiuckHomeLab/ha-home-doctor",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/LiuckHomeLab/ha-home-doctor/issues",
+  "version": "0.1.0"
+}
