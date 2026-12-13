@@ -14,6 +14,17 @@ CONF_MARKETPLACE_UNUSED_ENABLED = "marketplace_unused_enabled"
 CONF_WEEKLY_REPORT_ENABLED = "weekly_report_enabled"
 CONF_WEEKLY_REPORT_DAY = "weekly_report_day"
 CONF_WEEKLY_REPORT_TIME = "weekly_report_time"
+CONF_SYSTEM_RESOURCES_ENABLED = "system_resources_enabled"
+CONF_SYSTEM_CPU_ENTITY = "system_cpu_entity"
+CONF_SYSTEM_RAM_ENTITY = "system_ram_entity"
+CONF_SYSTEM_DISK_ENTITY = "system_disk_entity"
+CONF_SYSTEM_TEMPERATURE_ENTITY = "system_temperature_entity"
+CONF_SYSTEM_CPU_THRESHOLD = "system_cpu_threshold"
+CONF_SYSTEM_RAM_THRESHOLD = "system_ram_threshold"
+CONF_SYSTEM_DISK_THRESHOLD = "system_disk_threshold"
+CONF_SYSTEM_DISK_CRITICAL = "system_disk_critical"
+CONF_SYSTEM_TEMPERATURE_THRESHOLD = "system_temperature_threshold"
+CONF_SYSTEM_SUSTAIN_MINUTES = "system_sustain_minutes"
 # Soglie unavailable per dominio: chiave opzione -> dominio HA.
 DOMAIN_HOURS_OPTIONS = {
     "unavailable_hours_light": "light",
@@ -36,6 +47,13 @@ DEFAULT_UNUSED_INTEGRATIONS_ENABLED = True
 DEFAULT_MARKETPLACE_UNUSED_ENABLED = True
 DEFAULT_WEEKLY_REPORT_DAY = "6"  # domenica (0=lunedi')
 DEFAULT_WEEKLY_REPORT_TIME = "10:00:00"
+DEFAULT_SYSTEM_RESOURCES_ENABLED = True
+DEFAULT_SYSTEM_CPU_THRESHOLD = 90
+DEFAULT_SYSTEM_RAM_THRESHOLD = 90
+DEFAULT_SYSTEM_DISK_THRESHOLD = 85
+DEFAULT_SYSTEM_DISK_CRITICAL = 95
+DEFAULT_SYSTEM_TEMPERATURE_THRESHOLD = 80
+DEFAULT_SYSTEM_SUSTAIN_MINUTES = 10
 
 PANEL_URL_PATH = "home-doctor"
 PANEL_TITLE = "Home Doctor"
@@ -44,7 +62,7 @@ PANEL_ELEMENT = "home-doctor-panel"
 FRONTEND_URL = "/home_doctor"
 CARD_URL = "/home_doctor/home-doctor-card.js"
 PANEL_URL = "/home_doctor/home-doctor-panel.js"
-FRONTEND_VERSION = "0.5.0"
+FRONTEND_VERSION = "0.6.0"
 
 NOTIFY_TITLE = "🩺 Home Doctor"
 
@@ -62,6 +80,7 @@ TIPO_LABELS = {
     "battery_draining": "Batterie in calo rapido",
     "integration_unused": "Integrazioni morte o inutilizzate",
     "marketplace_unused": "Installato ma non usato (Marketplace)",
+    "system_resource": "Risorse di sistema",
 }
 
 

@@ -1,4 +1,4 @@
-// Home Doctor Panel v0.5.0 — pannello sidebar incluso nell'integrazione.
+// Home Doctor Panel v0.6.0 — pannello sidebar incluso nell'integrazione.
 // Punteggio salute casa con storico, card per categoria cliccabili,
 // filtri per gravità, ricerca, problemi come card raggruppate per tipo,
 // azioni rapide (apri entità/automazione, disattiva) e problemi ignorati.
@@ -39,7 +39,7 @@ const CATEGORIE = [
     label: "Sistema",
     icon: "mdi:cog-outline",
     color: "var(--primary-color, #03a9f4)",
-    tipi: ["integration_error", "integration_unused", "marketplace_unused", "update_pending"],
+    tipi: ["system_resource", "integration_error", "integration_unused", "marketplace_unused", "update_pending"],
   },
   {
     id: "fantasmi",
@@ -97,6 +97,12 @@ const TIPI = {
     icon: "mdi:robot-confused-outline",
     suggerimento:
       "Se è stagionale (es. irrigazione in inverno) puoi escluderla; altrimenti controlla perché non scatta più.",
+  },
+  system_resource: {
+    label: "Risorse di sistema",
+    icon: "mdi:memory",
+    suggerimento:
+      "CPU, RAM, disco o temperatura oltre soglia: controlla cosa sta consumando risorse o libera spazio sul disco. Le soglie si cambiano in Configura Home Doctor.",
   },
   integration_error: {
     label: "Integrazioni in errore",
@@ -583,6 +589,7 @@ class HomeDoctorPanel extends HTMLElement {
       storico,
       sensor?.attributes?.punteggio_salute,
       sensor?.attributes?.ultimo_controllo,
+      sensor?.attributes?.risorse_sistema,
       this._categoria,
       this._gravita,
       [...this._chiuse],
@@ -682,6 +689,11 @@ class HomeDoctorPanel extends HTMLElement {
     const conteggi = { alta: 0, media: 0, bassa: 0 };
     for (const p of problemi) if (p.gravita in conteggi) conteggi[p.gravita] += 1;
     const ultimo = sensor.attributes.ultimo_controllo;
+    const risorse = sensor.attributes.risorse_sistema;
+    const notaRisorse =
+      risorse && risorse.sensori && Object.keys(risorse.sensori).length === 0
+        ? " · Risorse di sistema non monitorate: aggiungi l'integrazione System Monitor"
+        : "";
     const ultimoTxt = ultimo
       ? `Ultimo controllo: ${new Date(ultimo).toLocaleString("it-IT", {
           day: "numeric",
@@ -712,7 +724,7 @@ class HomeDoctorPanel extends HTMLElement {
       <div class="hero-texts">
         <h1>Home Doctor</h1>
         <p class="frase" style="color:${colore}">${fraseSalute(punteggio, problemi.length)}</p>
-        <p class="sub">${escapeHtml(riepilogo)}${ultimoTxt ? ` · ${escapeHtml(ultimoTxt)}` : ""}</p>
+        <p class="sub">${escapeHtml(riepilogo)}${ultimoTxt ? ` · ${escapeHtml(ultimoTxt)}` : ""}${escapeHtml(notaRisorse)}</p>
       </div>
       ${this._graficoStorico(storico, colore)}
       <button class="controllo" data-controllo>

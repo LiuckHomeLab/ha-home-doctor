@@ -14,6 +14,7 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -25,11 +26,14 @@ from .checks import (
     detect_marketplace_unused,
     detect_pending_updates,
     detect_problems,
+    detect_system_resources,
     detect_unused_integrations,
     filter_ignored,
     punteggio_salute,
+    resolve_system_sensors,
     sort_problems,
     update_battery_history,
+    update_resource_history,
 )
 from .const import (
     CONF_BATTERY_THRESHOLD,
@@ -44,6 +48,17 @@ from .const import (
     CONF_WEEKLY_REPORT_DAY,
     CONF_WEEKLY_REPORT_ENABLED,
     CONF_WEEKLY_REPORT_TIME,
+    CONF_SYSTEM_CPU_ENTITY,
+    CONF_SYSTEM_CPU_THRESHOLD,
+    CONF_SYSTEM_DISK_CRITICAL,
+    CONF_SYSTEM_DISK_ENTITY,
+    CONF_SYSTEM_DISK_THRESHOLD,
+    CONF_SYSTEM_RAM_ENTITY,
+    CONF_SYSTEM_RAM_THRESHOLD,
+    CONF_SYSTEM_RESOURCES_ENABLED,
+    CONF_SYSTEM_SUSTAIN_MINUTES,
+    CONF_SYSTEM_TEMPERATURE_ENTITY,
+    CONF_SYSTEM_TEMPERATURE_THRESHOLD,
     DEFAULT_BATTERY_THRESHOLD,
     DEFAULT_REFRESH_MINUTES,
     DEFAULT_STALE_AUTOMATION_DAYS,
@@ -53,6 +68,13 @@ from .const import (
     DEFAULT_UPDATE_DAYS,
     DEFAULT_WEEKLY_REPORT_DAY,
     DEFAULT_WEEKLY_REPORT_TIME,
+    DEFAULT_SYSTEM_CPU_THRESHOLD,
+    DEFAULT_SYSTEM_DISK_CRITICAL,
+    DEFAULT_SYSTEM_DISK_THRESHOLD,
+    DEFAULT_SYSTEM_RAM_THRESHOLD,
+    DEFAULT_SYSTEM_RESOURCES_ENABLED,
+    DEFAULT_SYSTEM_SUSTAIN_MINUTES,
+    DEFAULT_SYSTEM_TEMPERATURE_THRESHOLD,
     DOMAIN,
     DOMAIN_HOURS_OPTIONS,
     build_notification,
@@ -89,6 +111,8 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._battery_history: dict[str, list[list[Any]]] = {}
         self._score_history: list[dict[str, Any]] = []
         self._last_weekly_report: str | None = None
+        self._resource_history: dict[str, Any] = {}
+        self._system_sensors: dict[str, str] = {}
         self._store_loaded = False
 
     def _option(self, key: str, default: Any) -> Any:
@@ -102,6 +126,7 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._battery_history = stored.get("battery_history", {})
         self._score_history = stored.get("score_history", [])
         self._last_weekly_report = stored.get("last_weekly_report")
+        self._resource_history = stored.get("resource_history", {})
         self._store_loaded = True
 
     async def _async_save_store(self) -> None:
@@ -113,6 +138,7 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "battery_history": self._battery_history,
                 "score_history": self._score_history,
                 "last_weekly_report": self._last_weekly_report,
+                "resource_history": self._resource_history,
             }
         )
 
@@ -148,9 +174,61 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 esistente = self._first_seen.get(chiave)
                 if esistente is None or inizio.isoformat() < esistente:
                     self._first_seen[chiave] = inizio.isoformat()
+            # Campiona le risorse di sistema a ogni cambio: serve
+            # per la persistenza CPU/RAM (il controllo gira ogni
+            # 30 minuti, troppo rado per una finestra di 10 minuti).
+            if self._system_sensors and new_state.entity_id in set(
+                self._system_sensors.values()
+            ):
+                self._resource_history = update_resource_history(
+                    self._resource_history,
+                    [
+                        {
+                            "entity_id": new_state.entity_id,
+                            "state": new_state.state,
+                            "attributes": dict(new_state.attributes),
+                        }
+                    ],
+                    dt_util.utcnow(),
+                    self._system_sensors,
+                )
 
         self.entry.async_on_unload(
             self.hass.bus.async_listen(EVENT_STATE_CHANGED, _on_state_changed)
+        )
+
+        @callback
+        def _sample_system_sensors(_now: datetime.datetime) -> None:
+            # Un campione al minuto anche se il valore non cambia
+            # (es. RAM ferma al 95%): senza, la finestra di
+            # persistenza resterebbe scoperta.
+            if not self._system_sensors:
+                return
+            states = []
+            for entity_id in set(self._system_sensors.values()):
+                state = self.hass.states.get(entity_id)
+                if state is not None:
+                    states.append(
+                        {
+                            "entity_id": entity_id,
+                            "state": state.state,
+                            "attributes": dict(state.attributes),
+                        }
+                    )
+            if states:
+                self._resource_history = update_resource_history(
+                    self._resource_history,
+                    states,
+                    dt_util.utcnow(),
+                    self._system_sensors,
+                )
+
+        self.entry.async_on_unload(
+            async_track_time_interval(
+                self.hass,
+                _sample_system_sensors,
+                datetime.timedelta(minutes=1),
+            )
         )
 
     def _collect_states(self) -> list[dict[str, Any]]:
@@ -501,6 +579,86 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception:  # noqa: BLE001 - controllo opzionale
             _LOGGER.debug("Controllo riferimenti fallito", exc_info=True)
 
+        # Risorse di sistema (CPU/RAM/disco/temperatura): sensori
+        # configurati o auto-rilevati da System Monitor. Nessun
+        # sensore trovato = silenzio, solo nota informativa.
+        risorse_sistema: dict[str, Any] = {"sensori": {}, "valori": {}}
+        if self._option(
+            CONF_SYSTEM_RESOURCES_ENABLED,
+            DEFAULT_SYSTEM_RESOURCES_ENABLED,
+        ):
+            try:
+                configured = {
+                    "cpu": self._option(CONF_SYSTEM_CPU_ENTITY, None),
+                    "ram": self._option(CONF_SYSTEM_RAM_ENTITY, None),
+                    "disk": self._option(CONF_SYSTEM_DISK_ENTITY, None),
+                    "temperature": self._option(
+                        CONF_SYSTEM_TEMPERATURE_ENTITY, None
+                    ),
+                }
+                self._system_sensors = resolve_system_sensors(
+                    states, configured
+                )
+                resource_problems, self._resource_history = (
+                    detect_system_resources(
+                        states,
+                        now,
+                        sensors=self._system_sensors,
+                        history=self._resource_history,
+                        cpu_threshold=float(
+                            self._option(
+                                CONF_SYSTEM_CPU_THRESHOLD,
+                                DEFAULT_SYSTEM_CPU_THRESHOLD,
+                            )
+                        ),
+                        ram_threshold=float(
+                            self._option(
+                                CONF_SYSTEM_RAM_THRESHOLD,
+                                DEFAULT_SYSTEM_RAM_THRESHOLD,
+                            )
+                        ),
+                        disk_threshold=float(
+                            self._option(
+                                CONF_SYSTEM_DISK_THRESHOLD,
+                                DEFAULT_SYSTEM_DISK_THRESHOLD,
+                            )
+                        ),
+                        disk_critical=float(
+                            self._option(
+                                CONF_SYSTEM_DISK_CRITICAL,
+                                DEFAULT_SYSTEM_DISK_CRITICAL,
+                            )
+                        ),
+                        temperature_threshold=float(
+                            self._option(
+                                CONF_SYSTEM_TEMPERATURE_THRESHOLD,
+                                DEFAULT_SYSTEM_TEMPERATURE_THRESHOLD,
+                            )
+                        ),
+                        sustain_minutes=float(
+                            self._option(
+                                CONF_SYSTEM_SUSTAIN_MINUTES,
+                                DEFAULT_SYSTEM_SUSTAIN_MINUTES,
+                            )
+                        ),
+                        excluded_entities=excluded,
+                    )
+                )
+                problems += resource_problems
+                per_id = {st["entity_id"]: st for st in states}
+                risorse_sistema = {
+                    "sensori": dict(self._system_sensors),
+                    "valori": {
+                        risorsa: per_id[eid]["state"]
+                        for risorsa, eid in self._system_sensors.items()
+                        if eid in per_id
+                    },
+                }
+            except Exception:  # noqa: BLE001 - controllo opzionale
+                _LOGGER.debug(
+                    "Controllo risorse sistema fallito", exc_info=True
+                )
+
         problems = sort_problems(problems)
         problems, ignorati, self._ignored = filter_ignored(
             problems, self._ignored, now
@@ -535,4 +693,5 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "ultimo_controllo": now.isoformat(),
             "punteggio_salute": punteggio,
             "storico_punteggio": self._score_history,
+            "risorse_sistema": risorse_sistema,
         }

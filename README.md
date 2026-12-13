@@ -26,6 +26,7 @@ quando compare un problema nuovo.
 | Installato ma non usato (Marketplace) | Duplicati evidenti, card frontend mai citate nelle dashboard lette, add-on senza integrazione attiva e integrazioni Marketplace senza configurazione attiva (disattivabile in configurazione) |
 | Aggiornamenti in attesa | Aggiornamenti disponibili da oltre N giorni (predefinito 14, 0 = disattivo) |
 | Batterie in calo rapido | Batterie sopra soglia ma in calo tale da esaurirsi entro circa un mese |
+| Risorse di sistema | CPU/RAM sopra soglia in modo sostenuto (predefinito 90% per 10 minuti), disco pieno (85% media, 95% alta), temperatura CPU alta (predefinito 80 °C). Sensori auto-rilevati dall'integrazione integrata System Monitor o configurabili; disattivabile in configurazione |
 
 Ogni problema ha gravità (alta/media/bassa), dettaglio e da quando è
 presente. Le entità rumorose si possono escludere in configurazione.
@@ -145,6 +146,23 @@ Impostazioni → Dispositivi e servizi → **Aggiungi integrazione** →
   (predefinito 14, 0 disattiva).
 - **Report settimanale**: giorno e ora di una notifica di riepilogo
   (punteggio, conteggi, problemi principali) ai destinatari.
+- **Risorse di sistema** (predefinito attivo): per usarlo aggiungi
+  prima l'integrazione integrata **System Monitor**
+  (Impostazioni → Dispositivi e servizi → Aggiungi integrazione →
+  System Monitor) e abilita i sensori CPU, memoria, disco e
+  temperatura (sono disabilitati di default; per il disco serve
+  «Disk usage (%)», non i GiB usati/liberi). Home Doctor li
+  auto-rileva (`sensor.processor_use`,
+  `sensor.memory_use_percent`, `sensor.disk_use_percent`,
+  `sensor.processor_temperature` e varianti con prefisso, inclusi i
+  nomi nuovi senza suffisso `_percent`); in
+  alternativa scegli tu le quattro entità in **Configura Home
+  Doctor**, dove regoli anche le soglie: CPU e RAM (predefinito
+  90%) segnalano solo se restano sopra soglia per i minuti
+  configurati (predefinito 10, così i picchi brevi non disturbano),
+  disco a 85% (media) e 95% (alta), temperatura CPU a 80 °C.
+  Senza sensori di sistema il controllo resta silenzioso e il
+  pannello mostra solo una nota informativa.
 - **Soglie offline per tipo di dispositivo** (luci, interruttori,
   sensori, sensori binari, lettori multimediali, clima, tapparelle,
   serrature, telecamere): ore prima della segnalazione per ciascun
@@ -192,3 +210,28 @@ riavvii successivi.
   prefisso del dispositivo; pannello e card trovano il sensore da soli
   (per nome, suffisso o attributi).
 - Progetto non ufficiale, non affiliato a Home Assistant.
+
+
+## English summary
+
+Home Doctor watches your Home Assistant health and lists problems
+(unreachable entities, low batteries, stale automations, ghost
+entities, dead/unused integrations, installed-but-unused Marketplace
+items) in a sidebar panel, with optional notifications for new
+problems and a weekly report.
+
+**System resources (v0.6.0):** add the built-in **System Monitor**
+integration and enable its CPU, memory, disk and temperature
+sensors (disabled by default; for disk enable "Disk usage (%)",
+not the GiB used/free sensors). Home Doctor auto-detects them
+(`sensor.processor_use`, `sensor.memory_use_percent`,
+`sensor.disk_use_percent`, `sensor.processor_temperature`, plus
+prefixed/localized variants and newer names without the `_percent`
+suffix), or you can pick the four entities
+yourself under **Configure Home Doctor**, where you also set the
+thresholds: CPU and RAM (default 90%) are flagged only when they
+stay above threshold for the configured minutes (default 10, so
+brief spikes are ignored), disk at 85% (medium) and 95% (high),
+CPU temperature at 80 °C. The check can be disabled; with no
+system sensors present it stays silent and the panel only shows an
+informational note.

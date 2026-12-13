@@ -25,7 +25,18 @@
           "unavailable_hours_climate": "Offline hours before flagging climate (0 = general threshold)",
           "unavailable_hours_cover": "Offline hours before flagging covers (0 = general threshold)",
           "unavailable_hours_lock": "Offline hours before flagging locks (0 = general threshold)",
-          "unavailable_hours_camera": "Offline hours before flagging cameras (0 = general threshold)"
+          "unavailable_hours_camera": "Offline hours before flagging cameras (0 = general threshold)",
+          "system_resources_enabled": "Monitor system resources (CPU, RAM, disk, temperature)",
+          "system_cpu_entity": "CPU % sensor (empty = auto-detect System Monitor)",
+          "system_ram_entity": "RAM % sensor (empty = auto-detect)",
+          "system_disk_entity": "Disk % sensor (empty = auto-detect)",
+          "system_temperature_entity": "CPU temperature sensor (empty = auto-detect)",
+          "system_cpu_threshold": "Sustained CPU threshold",
+          "system_ram_threshold": "Sustained RAM threshold",
+          "system_disk_threshold": "Disk full threshold",
+          "system_disk_critical": "Critical disk threshold (high severity)",
+          "system_temperature_threshold": "CPU temperature threshold",
+          "system_sustain_minutes": "Minutes above threshold before flagging CPU/RAM"
         }
       }
     },
@@ -62,7 +73,18 @@
           "unavailable_hours_climate": "Offline hours before flagging climate (0 = general threshold)",
           "unavailable_hours_cover": "Offline hours before flagging covers (0 = general threshold)",
           "unavailable_hours_lock": "Offline hours before flagging locks (0 = general threshold)",
-          "unavailable_hours_camera": "Offline hours before flagging cameras (0 = general threshold)"
+          "unavailable_hours_camera": "Offline hours before flagging cameras (0 = general threshold)",
+          "system_resources_enabled": "Monitor system resources (CPU, RAM, disk, temperature)",
+          "system_cpu_entity": "CPU % sensor (empty = auto-detect System Monitor)",
+          "system_ram_entity": "RAM % sensor (empty = auto-detect)",
+          "system_disk_entity": "Disk % sensor (empty = auto-detect)",
+          "system_temperature_entity": "CPU temperature sensor (empty = auto-detect)",
+          "system_cpu_threshold": "Sustained CPU threshold",
+          "system_ram_threshold": "Sustained RAM threshold",
+          "system_disk_threshold": "Disk full threshold",
+          "system_disk_critical": "Critical disk threshold (high severity)",
+          "system_temperature_threshold": "CPU temperature threshold",
+          "system_sustain_minutes": "Minutes above threshold before flagging CPU/RAM"
         }
       }
     }

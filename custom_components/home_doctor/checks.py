@@ -1159,3 +1159,386 @@ def detect_marketplace_unused(
             segnalati.add(norm)
 
     return problems
+
+
+# ---------------------------------------------------------------------------
+# Risorse di sistema (CPU, RAM, disco, temperatura)
+# ---------------------------------------------------------------------------
+# Sensori dell'integrazione integrata System Monitor (o equivalenti).
+# Se l'utente non configura le entita', vengono auto-rilevate dagli
+# entity_id standard e dalle varianti con prefisso dispositivo
+# (es. sensor.home_assistant_processor_use) o localizzate. Nessun
+# sensore trovato = nessun problema: il controllo resta silenzioso.
+#
+# CPU e RAM segnalano solo se sopra soglia in modo sostenuto
+# (campioni raccolti dal coordinator a ogni cambio di stato): un
+# picco breve non e' un problema. Disco e temperatura sono
+# istantanei, con isteresi per non far lampeggiare il problema
+# intorno alla soglia.
+
+TIPO_SYSTEM_RESOURCE = "system_resource"
+
+# Risorsa -> (nome leggibile, unita', pattern entity_id auto-rilevamento)
+_SYSTEM_PATTERNS: dict[str, tuple[str, str, re.Pattern[str]]] = {
+    "cpu": (
+        "CPU",
+        "%",
+        re.compile(
+            r"(processor_use|processor_usage|cpu_use|cpu_usage|"
+            r"uso_processore|utilizzo_cpu|uso_cpu)$"
+        ),
+    ),
+    "ram": (
+        "RAM",
+        "%",
+        re.compile(
+            r"(memory_use_percent|memory_usage_percent|memory_use|"
+            r"ram_use_percent|uso_memoria_percentuale|"
+            r"utilizzo_memoria|uso_ram)$"
+        ),
+    ),
+    "disk": (
+        "Disco",
+        "%",
+        re.compile(
+            r"(disk_use_percent|disk_usage_percent|"
+            r"uso_disco_percentuale|utilizzo_disco)$"
+        ),
+    ),
+    "temperature": (
+        "Temperatura CPU",
+        "°C",
+        re.compile(
+            r"(processor_temperature|cpu_temperature|"
+            r"temperatura_processore|temperatura_cpu)$"
+        ),
+    ),
+}
+
+# Entity_id esatti preferiti nell'auto-rilevamento.
+_SYSTEM_EXACT = {
+    "cpu": "sensor.processor_use",
+    "ram": "sensor.memory_use_percent",
+    "disk": "sensor.disk_use_percent",
+    "temperature": "sensor.processor_temperature",
+}
+
+SYSTEM_RESOURCES = tuple(_SYSTEM_PATTERNS)
+
+
+def _valore_numerico(state: dict[str, Any] | None) -> float | None:
+    if not state:
+        return None
+    try:
+        valore = float(str(state.get("state")).replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+    return valore
+
+
+# Parole chiave per riconoscere una risorsa dal nome quando l'entity_id
+# non segue lo schema classico (es. le nuove entita' System Monitor
+# "Disk usage (%)" possono chiamarsi sensor.xxx_disk_usage, senza
+# suffisso _percent). In quel caso decide l'unita' di misura: senza
+# "%" (o "°C") un sensore "disk_use"/"memory_use" e' in GiB e non va
+# mai letto come percentuale.
+_SYSTEM_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "cpu": ("processor", "cpu", "processore"),
+    "ram": ("memory", "memoria", "ram"),
+    "disk": ("disk", "disco"),
+    "temperature": ("temperature", "temperatura"),
+}
+
+# Mount point secondari: a parita' di resto vince il disco principale.
+_SYSTEM_SECONDARY = ("boot", "efi", "media", "backup", "swap")
+
+
+def _unita_misura(state: dict[str, Any]) -> str:
+    attrs = state.get("attributes") or {}
+    return str(attrs.get("unit_of_measurement") or "").strip()
+
+
+def _candidato_sistema(
+    state: dict[str, Any], risorsa: str, unita: str, pattern: re.Pattern[str]
+) -> bool:
+    if not state["entity_id"].startswith("sensor."):
+        return False
+    valore = _valore_numerico(state)
+    if valore is None:
+        return False
+    nome = state["entity_id"].split(".", 1)[1]
+    attrs = state.get("attributes") or {}
+    if attrs.get("device_class") == "battery":
+        return False
+    if risorsa == "ram" and "swap" in nome:
+        return False
+    unita_sensore = _unita_misura(state)
+    # Unita' dichiarata ma diversa da quella attesa (GiB, MB, °F...):
+    # non e' il sensore percentuale/temperatura che cerchiamo.
+    if unita_sensore and unita_sensore != unita:
+        return False
+    if pattern.search(nome):
+        return True
+    # Nome nuovo senza suffisso classico: serve l'unita' giusta e una
+    # parola chiave della risorsa; per le percentuali anche un valore
+    # plausibile.
+    if unita_sensore != unita:
+        return False
+    if unita == "%" and not 0 <= valore <= 100:
+        return False
+    return any(parola in nome for parola in _SYSTEM_KEYWORDS[risorsa])
+
+
+def resolve_system_sensors(
+    states: list[dict[str, Any]],
+    configured: dict[str, str | None] | None = None,
+) -> dict[str, str]:
+    """Risorsa -> entity_id: configurato dall'utente o auto-rilevato.
+
+    Un'entita' configurata ma assente dagli stati viene comunque
+    restituita (il controllo la salta finche' non compare). In
+    auto-rilevamento vince l'entity_id esatto standard, poi i sensori
+    della piattaforma systemmonitor, poi le varianti con prefisso.
+    I sensori in GiB (disk_use, memory_use) non vengono mai scambiati
+    per percentuali: se dichiarano un'unita' diversa da "%"/"°C"
+    sono esclusi, e i nomi nuovi senza suffisso _percent (es.
+    "Disk usage (%)") sono riconosciuti da unita' + parola chiave.
+    """
+    configured = configured or {}
+    per_id = {s["entity_id"]: s for s in states}
+    risolti: dict[str, str] = {}
+    for risorsa, (_nome, unita, pattern) in _SYSTEM_PATTERNS.items():
+        scelta = configured.get(risorsa)
+        if scelta:
+            risolti[risorsa] = scelta
+            continue
+        esatto = _SYSTEM_EXACT[risorsa]
+        if esatto in per_id and _candidato_sistema(
+            per_id[esatto], risorsa, unita, pattern
+        ):
+            risolti[risorsa] = esatto
+            continue
+        candidati = [
+            s
+            for s in states
+            if _candidato_sistema(s, risorsa, unita, pattern)
+        ]
+        if not candidati:
+            continue
+        candidati.sort(
+            key=lambda s: (
+                s.get("platform") != "systemmonitor",
+                any(
+                    parola in s["entity_id"]
+                    for parola in _SYSTEM_SECONDARY
+                ),
+                len(s["entity_id"]),
+                s["entity_id"],
+            )
+        )
+        risolti[risorsa] = candidati[0]["entity_id"]
+    return risolti
+
+
+def update_resource_history(
+    history: dict[str, Any] | None,
+    states: list[dict[str, Any]],
+    now: datetime.datetime,
+    sensors: dict[str, str],
+) -> dict[str, Any]:
+    """Campiona i valori correnti delle risorse nello storico.
+
+    Struttura: {"samples": {risorsa: [[iso, valore], ...]},
+    "active": {risorsa: bool}}. Campioni al massimo uno ogni 30 s
+    per risorsa (salvo attraversamento soglia gestito dal chiamante
+    con valori diversi), potati a 2 ore e 240 campioni.
+    """
+    history = {
+        "samples": dict((history or {}).get("samples", {})),
+        "active": dict((history or {}).get("active", {})),
+    }
+    per_id = {s["entity_id"]: s for s in states}
+    limite = now - datetime.timedelta(hours=2)
+    for risorsa, entity_id in sensors.items():
+        valore = _valore_numerico(per_id.get(entity_id))
+        campioni = [
+            c
+            for c in history["samples"].get(risorsa, [])
+            if (_parse_dt(c[0]) or limite) >= limite
+        ]
+        if valore is not None:
+            ultimo = _parse_dt(campioni[-1][0]) if campioni else None
+            if ultimo is None or (now - ultimo).total_seconds() >= 30:
+                campioni.append([now.isoformat(), valore])
+        history["samples"][risorsa] = campioni[-240:]
+    return history
+
+
+def _sostenuto(
+    campioni: list[list[Any]],
+    now: datetime.datetime,
+    soglia: float,
+    minuti: float,
+) -> datetime.datetime | None:
+    """Inizio del periodo sopra soglia se dura da almeno `minuti`.
+
+    Richiede campioni che coprano l'intera finestra: il primo
+    campione utile deve essere vecchio almeno `minuti` (tolleranza
+    30 s per la cadenza di campionamento) e tutti i campioni nella
+    finestra devono essere sopra soglia.
+    """
+    if minuti <= 0:
+        return now
+    inizio_finestra = now - datetime.timedelta(minutes=minuti)
+    parsed = [
+        (dt, float(v))
+        for iso, v in campioni
+        if (dt := _parse_dt(iso)) is not None
+    ]
+    if not parsed:
+        return None
+    # Campione a cavallo dell'inizio finestra: l'ultimo prima o al
+    # limite, se non troppo vecchio, vale come copertura.
+    copertura = [p for p in parsed if p[0] <= inizio_finestra]
+    dentro = [p for p in parsed if p[0] > inizio_finestra]
+    if not dentro:
+        return None
+    if copertura:
+        if (inizio_finestra - copertura[-1][0]).total_seconds() > 600:
+            return None
+        rilevanti = [copertura[-1], *dentro]
+    else:
+        if (dentro[0][0] - inizio_finestra).total_seconds() > 30:
+            return None
+        rilevanti = dentro
+    if any(v < soglia for _dt, v in rilevanti):
+        return None
+    # Da quando e' sopra soglia senza interruzioni (anche prima
+    # della finestra richiesta).
+    inizio = rilevanti[0][0]
+    for dt, v in reversed(parsed):
+        if dt >= inizio:
+            continue
+        if v < soglia:
+            break
+        inizio = dt
+    return inizio
+
+
+def detect_system_resources(
+    states: list[dict[str, Any]],
+    now: datetime.datetime,
+    *,
+    sensors: dict[str, str],
+    history: dict[str, Any] | None = None,
+    cpu_threshold: float = 90,
+    ram_threshold: float = 90,
+    disk_threshold: float = 85,
+    disk_critical: float = 95,
+    temperature_threshold: float = 80,
+    sustain_minutes: float = 10,
+    excluded_entities: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Problemi risorse di sistema + storico aggiornato (isteresi).
+
+    CPU/RAM: sopra soglia in modo sostenuto per `sustain_minutes`.
+    Disco: media da `disk_threshold`, alta da `disk_critical`.
+    Temperatura: media da soglia, alta da soglia+10. Isteresi 5
+    punti: un problema attivo si chiude solo scendendo sotto
+    soglia-5, cosi' non lampeggia intorno al limite.
+    """
+    excluded_entities = excluded_entities or set()
+    history = update_resource_history(history, states, now, sensors)
+    active: dict[str, bool] = history["active"]
+    per_id = {s["entity_id"]: s for s in states}
+    problems: list[dict[str, Any]] = []
+
+    soglie = {
+        "cpu": cpu_threshold,
+        "ram": ram_threshold,
+        "disk": disk_threshold,
+        "temperature": temperature_threshold,
+    }
+    for risorsa, entity_id in sensors.items():
+        if entity_id in excluded_entities:
+            active.pop(risorsa, None)
+            continue
+        state = per_id.get(entity_id)
+        valore = _valore_numerico(state)
+        if valore is None:
+            continue
+        nome_risorsa, unita, _pattern = _SYSTEM_PATTERNS[risorsa]
+        soglia = float(soglie[risorsa])
+        era_attivo = bool(active.get(risorsa))
+        da_quando: datetime.datetime | None = None
+        dettaglio = ""
+
+        if risorsa in ("cpu", "ram"):
+            if valore >= soglia:
+                da_quando = _sostenuto(
+                    history["samples"].get(risorsa, []),
+                    now,
+                    soglia,
+                    sustain_minutes,
+                )
+                if da_quando is not None:
+                    dettaglio = (
+                        f"{nome_risorsa} al {valore:.0f}% da oltre "
+                        f"{sustain_minutes:.0f} minuti "
+                        f"(soglia {soglia:.0f}%): il sistema è sotto "
+                        "carico continuo"
+                    )
+            elif era_attivo and valore >= soglia - 5:
+                da_quando = now
+                dettaglio = (
+                    f"{nome_risorsa} al {valore:.0f}%, ancora vicina "
+                    f"alla soglia del {soglia:.0f}% dopo un periodo "
+                    "di carico continuo"
+                )
+            gravita = GRAVITA_ALTA if valore >= 98 else GRAVITA_MEDIA
+        elif risorsa == "disk":
+            critica = max(float(disk_critical), soglia)
+            if valore >= soglia or (era_attivo and valore >= soglia - 5):
+                da_quando = now
+                gravita = (
+                    GRAVITA_ALTA if valore >= critica else GRAVITA_MEDIA
+                )
+                dettaglio = (
+                    f"Disco pieno al {valore:.0f}% "
+                    f"(soglia {soglia:.0f}%): libera spazio, ad "
+                    "esempio vecchi backup o registrazioni"
+                )
+            else:
+                gravita = GRAVITA_MEDIA
+        else:  # temperature
+            if valore >= soglia or (era_attivo and valore >= soglia - 5):
+                da_quando = now
+                gravita = (
+                    GRAVITA_ALTA
+                    if valore >= soglia + 10
+                    else GRAVITA_MEDIA
+                )
+                dettaglio = (
+                    f"Temperatura CPU {valore:.0f}°C "
+                    f"(soglia {soglia:.0f}°C): controlla "
+                    "ventilazione e raffreddamento"
+                )
+            else:
+                gravita = GRAVITA_MEDIA
+
+        if da_quando is None:
+            active.pop(risorsa, None)
+            continue
+        active[risorsa] = True
+        problems.append(
+            _problema(
+                f"system_resource:{risorsa}",
+                TIPO_SYSTEM_RESOURCE,
+                entity_id,
+                f"Sistema: {nome_risorsa}",
+                dettaglio,
+                gravita,
+                da_quando=da_quando,
+            )
+        )
+    return problems, history

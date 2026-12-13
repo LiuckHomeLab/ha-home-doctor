@@ -474,6 +474,135 @@ def main():
         {"mqtt"}, dashboard, recorder_uses_mariadb=None)
     assert mp4 == []
 
+
+    # --- risorse di sistema ---
+    # auto-rilevamento: esatti standard, prefisso dispositivo, IT
+    sys_states = [
+        state("sensor.processor_use", "95", {}),
+        state("sensor.memory_use_percent", "50", {}),
+        state("sensor.home_assistant_disk_use_percent", "88", {},
+              platform="systemmonitor"),
+        state("sensor.temperatura_processore", "72", {}),
+        state("sensor.processor_temperature", "unavailable", {}),
+    ]
+    sensori = checks.resolve_system_sensors(sys_states)
+    assert sensori == {
+        "cpu": "sensor.processor_use",
+        "ram": "sensor.memory_use_percent",
+        "disk": "sensor.home_assistant_disk_use_percent",
+        # l'esatto standard e' unavailable: vince l'alternativa viva
+        "temperature": "sensor.temperatura_processore",
+    }, sensori
+    # nomi nuovi System Monitor senza suffisso _percent ("Disk usage
+    # (%)"): riconosciuti da unita' % + parola chiave; i sensori in
+    # GiB, lo swap e le batterie non vengono mai scambiati per %
+    nuovi = [
+        state("sensor.home_assistant_disk_usage", "45",
+              {"unit_of_measurement": "%"}, platform="systemmonitor"),
+        state("sensor.home_assistant_disk_use", "11.8",
+              {"unit_of_measurement": "GiB"}, platform="systemmonitor"),
+        state("sensor.home_assistant_disk_free", "14.6",
+              {"unit_of_measurement": "GiB"}, platform="systemmonitor"),
+        state("sensor.memory_use", "1.7",
+              {"unit_of_measurement": "GiB"}, platform="systemmonitor"),
+        state("sensor.swap_use_percent", "3",
+              {"unit_of_measurement": "%"}, platform="systemmonitor"),
+        state("sensor.blink_cucina_battery", "5",
+              {"unit_of_measurement": "%", "device_class": "battery"}),
+    ]
+    rilevati = checks.resolve_system_sensors(nuovi)
+    assert rilevati == {"disk": "sensor.home_assistant_disk_usage"}, rilevati
+    # configurato vince; nessun sensore -> vuoto, nessun problema
+    assert checks.resolve_system_sensors(
+        sys_states, {"cpu": "sensor.mia_cpu"})["cpu"] == "sensor.mia_cpu"
+    assert checks.resolve_system_sensors([state("light.x", "on", {})]) == {}
+    vuoti, _ = checks.detect_system_resources(
+        [state("light.x", "on", {})], NOW, sensors={})
+    assert vuoti == []
+
+    def sys_state(cpu="50", ram="50", disk="50", temp="50"):
+        return [
+            state("sensor.processor_use", cpu, {}),
+            state("sensor.memory_use_percent", ram, {}),
+            state("sensor.disk_use_percent", disk, {}),
+            state("sensor.processor_temperature", temp, {}),
+        ]
+
+    sens = checks.resolve_system_sensors(sys_state())
+    # picco CPU breve: nessun problema finche' non e' sostenuto
+    hist = {}
+    for minuti in range(0, 10):
+        probs, hist = checks.detect_system_resources(
+            sys_state(cpu="95"), NOW + datetime.timedelta(minutes=minuti),
+            sensors=sens, history=hist)
+        assert probs == [], (minuti, probs)
+    # dopo 10 minuti sopra soglia: problema media
+    probs, hist = checks.detect_system_resources(
+        sys_state(cpu="95"), NOW + datetime.timedelta(minutes=10),
+        sensors=sens, history=hist)
+    assert [p["key"] for p in probs] == ["system_resource:cpu"], probs
+    assert probs[0]["tipo"] == "system_resource"
+    assert probs[0]["gravita"] == "media"
+    # isteresi: scende a 87 (soglia-3) resta, a 80 si chiude
+    probs, hist = checks.detect_system_resources(
+        sys_state(cpu="87"), NOW + datetime.timedelta(minutes=11),
+        sensors=sens, history=hist)
+    assert [p["key"] for p in probs] == ["system_resource:cpu"]
+    probs, hist = checks.detect_system_resources(
+        sys_state(cpu="80"), NOW + datetime.timedelta(minutes=12),
+        sensors=sens, history=hist)
+    assert probs == []
+    # interruzione nella finestra: niente segnalazione
+    hist2 = {}
+    for minuti in range(0, 12):
+        valore = "50" if minuti == 5 else "96"
+        probs, hist2 = checks.detect_system_resources(
+            sys_state(ram=valore), NOW + datetime.timedelta(minutes=minuti),
+            sensors=sens, history=hist2)
+    assert probs == [], probs
+    # RAM al 99 sostenuta -> alta
+    hist3 = {}
+    for minuti in range(0, 11):
+        probs, hist3 = checks.detect_system_resources(
+            sys_state(ram="99"), NOW + datetime.timedelta(minutes=minuti),
+            sensors=sens, history=hist3)
+    assert probs[0]["gravita"] == "alta"
+    # disco istantaneo: 88 media, 96 alta, isteresi fino a 80
+    probs, hist4 = checks.detect_system_resources(
+        sys_state(disk="88"), NOW, sensors=sens, history={})
+    assert [(p["key"], p["gravita"]) for p in probs] == [
+        ("system_resource:disk", "media")]
+    probs, hist4 = checks.detect_system_resources(
+        sys_state(disk="96"), NOW, sensors=sens, history=hist4)
+    assert probs[0]["gravita"] == "alta"
+    probs, hist4 = checks.detect_system_resources(
+        sys_state(disk="82"), NOW, sensors=sens, history=hist4)
+    assert [p["key"] for p in probs] == ["system_resource:disk"]
+    probs, hist4 = checks.detect_system_resources(
+        sys_state(disk="79"), NOW, sensors=sens, history=hist4)
+    assert probs == []
+    # temperatura: 82 media, 91 alta
+    probs, _ = checks.detect_system_resources(
+        sys_state(temp="82"), NOW, sensors=sens, history={})
+    assert [(p["key"], p["gravita"]) for p in probs] == [
+        ("system_resource:temperature", "media")]
+    probs, _ = checks.detect_system_resources(
+        sys_state(temp="91"), NOW, sensors=sens, history={})
+    assert probs[0]["gravita"] == "alta"
+    # sensore unavailable o escluso: silenzio
+    probs, _ = checks.detect_system_resources(
+        sys_state(disk="unavailable"), NOW, sensors=sens, history={})
+    assert probs == []
+    probs, _ = checks.detect_system_resources(
+        sys_state(disk="99"), NOW, sensors=sens, history={},
+        excluded_entities={"sensor.disk_use_percent"})
+    assert probs == []
+    # soglie personalizzate
+    probs, _ = checks.detect_system_resources(
+        sys_state(disk="70"), NOW, sensors=sens, history={},
+        disk_threshold=60, disk_critical=65)
+    assert probs[0]["gravita"] == "alta"
+
     print(f"OK: {len(problems)} problemi rilevati come atteso")
     for p in problems:
         print(f" - [{p['gravita']}] {p['tipo']}: {p['nome']} — {p['dettaglio']}")

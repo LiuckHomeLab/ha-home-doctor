@@ -23,6 +23,17 @@ from .const import (
     CONF_WEEKLY_REPORT_DAY,
     CONF_WEEKLY_REPORT_ENABLED,
     CONF_WEEKLY_REPORT_TIME,
+    CONF_SYSTEM_CPU_ENTITY,
+    CONF_SYSTEM_CPU_THRESHOLD,
+    CONF_SYSTEM_DISK_CRITICAL,
+    CONF_SYSTEM_DISK_ENTITY,
+    CONF_SYSTEM_DISK_THRESHOLD,
+    CONF_SYSTEM_RAM_ENTITY,
+    CONF_SYSTEM_RAM_THRESHOLD,
+    CONF_SYSTEM_RESOURCES_ENABLED,
+    CONF_SYSTEM_SUSTAIN_MINUTES,
+    CONF_SYSTEM_TEMPERATURE_ENTITY,
+    CONF_SYSTEM_TEMPERATURE_THRESHOLD,
     DEFAULT_BATTERY_THRESHOLD,
     DEFAULT_STALE_AUTOMATION_DAYS,
     DEFAULT_UNAVAILABLE_HOURS,
@@ -31,6 +42,13 @@ from .const import (
     DEFAULT_UPDATE_DAYS,
     DEFAULT_WEEKLY_REPORT_DAY,
     DEFAULT_WEEKLY_REPORT_TIME,
+    DEFAULT_SYSTEM_CPU_THRESHOLD,
+    DEFAULT_SYSTEM_DISK_CRITICAL,
+    DEFAULT_SYSTEM_DISK_THRESHOLD,
+    DEFAULT_SYSTEM_RAM_THRESHOLD,
+    DEFAULT_SYSTEM_RESOURCES_ENABLED,
+    DEFAULT_SYSTEM_SUSTAIN_MINUTES,
+    DEFAULT_SYSTEM_TEMPERATURE_THRESHOLD,
     DOMAIN,
     DOMAIN_HOURS_OPTIONS,
 )
@@ -42,6 +60,15 @@ def _number(minimo, massimo, unita):
             min=minimo, max=massimo, step=1, unit_of_measurement=unita
         )
     )
+
+
+def _optional_entity(defaults: dict[str, Any], chiave: str):
+    """Entity selector opzionale: vuoto = auto-rilevamento."""
+    if defaults.get(chiave):
+        return vol.Optional(
+            chiave, description={"suggested_value": defaults[chiave]}
+        )
+    return vol.Optional(chiave)
 
 
 def _schema(defaults: dict[str, Any]) -> vol.Schema:
@@ -140,6 +167,71 @@ def _schema(defaults: dict[str, Any]) -> vol.Schema:
                     CONF_WEEKLY_REPORT_TIME, DEFAULT_WEEKLY_REPORT_TIME
                 ),
             ): selector.TimeSelector(),
+            vol.Required(
+                CONF_SYSTEM_RESOURCES_ENABLED,
+                default=defaults.get(
+                    CONF_SYSTEM_RESOURCES_ENABLED,
+                    DEFAULT_SYSTEM_RESOURCES_ENABLED,
+                ),
+            ): selector.BooleanSelector(),
+            _optional_entity(defaults, CONF_SYSTEM_CPU_ENTITY): (
+                selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="sensor")
+                )
+            ),
+            _optional_entity(defaults, CONF_SYSTEM_RAM_ENTITY): (
+                selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="sensor")
+                )
+            ),
+            _optional_entity(defaults, CONF_SYSTEM_DISK_ENTITY): (
+                selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="sensor")
+                )
+            ),
+            _optional_entity(defaults, CONF_SYSTEM_TEMPERATURE_ENTITY): (
+                selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="sensor")
+                )
+            ),
+            vol.Required(
+                CONF_SYSTEM_CPU_THRESHOLD,
+                default=defaults.get(
+                    CONF_SYSTEM_CPU_THRESHOLD, DEFAULT_SYSTEM_CPU_THRESHOLD
+                ),
+            ): _number(50, 100, "%"),
+            vol.Required(
+                CONF_SYSTEM_RAM_THRESHOLD,
+                default=defaults.get(
+                    CONF_SYSTEM_RAM_THRESHOLD, DEFAULT_SYSTEM_RAM_THRESHOLD
+                ),
+            ): _number(50, 100, "%"),
+            vol.Required(
+                CONF_SYSTEM_DISK_THRESHOLD,
+                default=defaults.get(
+                    CONF_SYSTEM_DISK_THRESHOLD, DEFAULT_SYSTEM_DISK_THRESHOLD
+                ),
+            ): _number(50, 100, "%"),
+            vol.Required(
+                CONF_SYSTEM_DISK_CRITICAL,
+                default=defaults.get(
+                    CONF_SYSTEM_DISK_CRITICAL, DEFAULT_SYSTEM_DISK_CRITICAL
+                ),
+            ): _number(50, 100, "%"),
+            vol.Required(
+                CONF_SYSTEM_TEMPERATURE_THRESHOLD,
+                default=defaults.get(
+                    CONF_SYSTEM_TEMPERATURE_THRESHOLD,
+                    DEFAULT_SYSTEM_TEMPERATURE_THRESHOLD,
+                ),
+            ): _number(40, 120, "°C"),
+            vol.Required(
+                CONF_SYSTEM_SUSTAIN_MINUTES,
+                default=defaults.get(
+                    CONF_SYSTEM_SUSTAIN_MINUTES,
+                    DEFAULT_SYSTEM_SUSTAIN_MINUTES,
+                ),
+            ): _number(0, 120, "minuti"),
             **{
                 vol.Required(
                     chiave, default=defaults.get(chiave, 0)
@@ -184,6 +276,34 @@ def _data(user_input: dict[str, Any]) -> dict[str, Any]:
         ),
         CONF_WEEKLY_REPORT_TIME: str(
             user_input.get(CONF_WEEKLY_REPORT_TIME, DEFAULT_WEEKLY_REPORT_TIME)
+        ),
+        CONF_SYSTEM_RESOURCES_ENABLED: user_input.get(
+            CONF_SYSTEM_RESOURCES_ENABLED, DEFAULT_SYSTEM_RESOURCES_ENABLED
+        ),
+        CONF_SYSTEM_CPU_ENTITY: user_input.get(CONF_SYSTEM_CPU_ENTITY),
+        CONF_SYSTEM_RAM_ENTITY: user_input.get(CONF_SYSTEM_RAM_ENTITY),
+        CONF_SYSTEM_DISK_ENTITY: user_input.get(CONF_SYSTEM_DISK_ENTITY),
+        CONF_SYSTEM_TEMPERATURE_ENTITY: user_input.get(
+            CONF_SYSTEM_TEMPERATURE_ENTITY
+        ),
+        CONF_SYSTEM_CPU_THRESHOLD: user_input.get(
+            CONF_SYSTEM_CPU_THRESHOLD, DEFAULT_SYSTEM_CPU_THRESHOLD
+        ),
+        CONF_SYSTEM_RAM_THRESHOLD: user_input.get(
+            CONF_SYSTEM_RAM_THRESHOLD, DEFAULT_SYSTEM_RAM_THRESHOLD
+        ),
+        CONF_SYSTEM_DISK_THRESHOLD: user_input.get(
+            CONF_SYSTEM_DISK_THRESHOLD, DEFAULT_SYSTEM_DISK_THRESHOLD
+        ),
+        CONF_SYSTEM_DISK_CRITICAL: user_input.get(
+            CONF_SYSTEM_DISK_CRITICAL, DEFAULT_SYSTEM_DISK_CRITICAL
+        ),
+        CONF_SYSTEM_TEMPERATURE_THRESHOLD: user_input.get(
+            CONF_SYSTEM_TEMPERATURE_THRESHOLD,
+            DEFAULT_SYSTEM_TEMPERATURE_THRESHOLD,
+        ),
+        CONF_SYSTEM_SUSTAIN_MINUTES: user_input.get(
+            CONF_SYSTEM_SUSTAIN_MINUTES, DEFAULT_SYSTEM_SUSTAIN_MINUTES
         ),
         **{chiave: user_input.get(chiave, 0) for chiave in DOMAIN_HOURS_OPTIONS},
     }
