@@ -369,6 +369,7 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "title": entry.title,
                     "entry_id": entry.entry_id,
                     "state": getattr(entry.state, "name", str(entry.state)),
+                    "source": entry.source,
                     "disabled": entry.disabled_by is not None,
                     "disabled_by": (
                         str(entry.disabled_by) if entry.disabled_by else None

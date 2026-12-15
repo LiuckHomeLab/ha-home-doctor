@@ -110,7 +110,10 @@ def detect_problems(
     dalle entita' tornate normali.
     """
     excluded_entities = excluded_entities or set()
-    excluded_domains = excluded_domains or set()
+    # conversation/tts/stt unknown finche' Assist non viene usato; person
+    # senza tracker resta unknown per design:
+    # non sono guasti.
+    excluded_domains = (excluded_domains or set()) | {"conversation", "tts", "stt", "person"}
     first_seen = dict(first_seen or {})
     problems: list[dict[str, Any]] = []
 
@@ -707,6 +710,7 @@ DOMINI_SISTEMA_ESCLUSI = {
     "go2rtc", "frontend", "http", "websocket_api", "lovelace",
     "recorder", "history", "logbook", "system_health", "diagnostics",
     "repairs", "energy", "person", "zone", "sun", "tag", "conversation",
+    "browser_mod", "google_assistant_sdk_custom",
 }
 
 
@@ -724,6 +728,8 @@ def detect_unused_integrations(
         domain = entry.get("domain") or ""
         if domain in DOMINI_SISTEMA_ESCLUSI:
             continue
+        if entry.get("source") == "ignore":
+            continue  # scoperta ignorata dall'utente: non e' un problema
         stato = str(entry.get("state") or "").split(".")[-1].lower()
         if stato in _STATI_ENTRY_ERRORE:
             continue  # gia' coperto da integration_error
