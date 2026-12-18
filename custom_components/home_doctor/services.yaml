@@ -29,3 +29,16 @@ ripristina_problema:
       required: true
       selector:
         text:
+disinstalla_marketplace:
+  name: Disinstalla dal Marketplace
+  description: >-
+    Disinstalla dal Marketplace il pacchetto di un problema
+    "Installato ma non usato" ancora presente. Solo amministratori;
+    usato dal pulsante Disinstalla del pannello dopo conferma.
+  fields:
+    chiave:
+      name: Chiave problema
+      description: Chiave stabile del problema (campo "key" nell'attributo problemi del sensore).
+      required: true
+      selector:
+        text:

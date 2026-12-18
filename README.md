@@ -46,7 +46,8 @@ MariaDB se il recorder non la usa) e integrazioni Marketplace note
 senza configurazione attiva. Limiti: le dashboard YAML non lette
 possono contenere card segnalate come inutilizzate; `card-mod` non è
 segnalabile perché agisce via CSS; pacchetti sconosciuti alla mappa
-nome→dominio/tag non vengono segnalati. Nessuna rimozione automatica.
+nome→dominio/tag non vengono segnalati. Nessuna rimozione automatica:
+la rimozione è sempre una scelta esplicita dal pannello (vedi sotto).
 
 ## Entità create
 
@@ -63,8 +64,10 @@ posticipati/ignorati dal pannello) e `storico_punteggio` (punteggio
 salute giornaliero, ultimi 90 giorni).
 
 Servizi: `home_doctor.ignora_problema` (`chiave`, `giorni`; 0 = per
-sempre) e `home_doctor.ripristina_problema` (`chiave`), usati dai
-pulsanti del pannello ma richiamabili anche da automazioni.
+sempre), `home_doctor.ripristina_problema` (`chiave`) e
+`home_doctor.disinstalla_marketplace` (`chiave`, solo amministratori:
+disinstalla dal Marketplace il pacchetto di un problema "Installato
+ma non usato" ancora presente), usati dai pulsanti del pannello.
 
 ## Pannello nella barra laterale
 

@@ -159,6 +159,43 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_save_store()
         await self.async_request_refresh()
 
+    async def async_uninstall_marketplace(
+        self, chiave: str, user_id: str | None
+    ) -> None:
+        """Disinstalla dal Marketplace il pacchetto di un problema.
+
+        Solo amministratori, solo problemi marketplace_unused ancora
+        presenti con repository noto: la chiave viene rivalidata sui
+        dati correnti, mai fidarsi del solo input del servizio.
+        """
+        from homeassistant.exceptions import HomeAssistantError
+
+        from .marketplace import async_uninstall_repository
+
+        user = (
+            await self.hass.auth.async_get_user(user_id) if user_id else None
+        )
+        if user is None or not user.is_admin:
+            raise HomeAssistantError(
+                "Solo un amministratore può disinstallare dal Marketplace"
+            )
+        problemi = (self.data or {}).get("problemi", [])
+        problema = next(
+            (p for p in problemi if p.get("key") == chiave), None
+        )
+        repository = (problema or {}).get("marketplace_repository")
+        if (
+            problema is None
+            or problema.get("tipo") != "marketplace_unused"
+            or not repository
+        ):
+            raise HomeAssistantError(
+                "Problema non più presente o pacchetto non "
+                "disinstallabile da qui: ricontrolla e riprova"
+            )
+        await async_uninstall_repository(self.hass, user, repository)
+        await self.async_refresh()
+
     @callback
     def async_track_state_changes(self) -> None:
         """Registra subito le transizioni a unavailable/unknown."""
@@ -401,6 +438,7 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     or attrs.get("friendly_name")
                     or state["entity_id"],
                     "installed_version": attrs.get("installed_version"),
+                    "release_url": attrs.get("release_url"),
                     "platform": reg_entry.platform if reg_entry else None,
                 }
             )

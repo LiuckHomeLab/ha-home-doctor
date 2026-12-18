@@ -99,8 +99,18 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     async def _ripristina(call: ServiceCall) -> None:
         await _async_ripristina_problema(hass, call)
 
+    async def _disinstalla(call: ServiceCall) -> None:
+        coordinator = _coordinator(hass)
+        if coordinator is not None:
+            await coordinator.async_uninstall_marketplace(
+                str(call.data.get("chiave", "")), call.context.user_id
+            )
+
     hass.services.async_register(DOMAIN, "ignora_problema", _ignora)
     hass.services.async_register(DOMAIN, "ripristina_problema", _ripristina)
+    hass.services.async_register(
+        DOMAIN, "disinstalla_marketplace", _disinstalla
+    )
     return True
 
 

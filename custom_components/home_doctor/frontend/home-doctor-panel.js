@@ -1,4 +1,4 @@
-// Home Doctor Panel v0.6.0 — pannello sidebar incluso nell'integrazione.
+// Home Doctor Panel v0.7.0 — pannello sidebar incluso nell'integrazione.
 // Punteggio salute casa con storico, card per categoria cliccabili,
 // filtri per gravità, ricerca, problemi come card raggruppate per tipo,
 // azioni rapide (apri entità/automazione, disattiva) e problemi ignorati.
@@ -224,6 +224,7 @@ class HomeDoctorPanel extends HTMLElement {
     this._ignoratiAperti = false; // sezione Ignorati chiusa di default
     this._inCorso = new Map(); // key -> {testo, azione, entityId, timer}
     this._confermaDisattiva = null; // key in attesa di conferma
+    this._confermaDisinstalla = null; // key in attesa di conferma
     this._timerConferma = null;
     this._avviso = "";
     this._timerAvviso = null;
@@ -470,6 +471,42 @@ class HomeDoctorPanel extends HTMLElement {
         { chiave: key },
         "Non è stato possibile ripristinare il problema."
       );
+    } else if (azione === "apri-marketplace" && btn.dataset.repository) {
+      const [owner, repository] = btn.dataset.repository.split("/");
+      if (owner && repository) {
+        // My link ufficiale: apre quel repository nel Marketplace
+        // della propria istanza (gia' filtrato sul pacchetto).
+        window.open(
+          "https://my.home-assistant.io/redirect/marketplace_repository/" +
+            `?owner=${encodeURIComponent(owner)}` +
+            `&repository=${encodeURIComponent(repository)}`,
+          "_blank",
+          "noopener"
+        );
+      }
+    } else if (azione === "disinstalla" && key) {
+      if (this._confermaDisinstalla !== key) {
+        // Primo click: conferma inline esplicita, reset dopo pochi secondi.
+        this._confermaDisinstalla = key;
+        clearTimeout(this._timerConferma);
+        this._timerConferma = setTimeout(() => {
+          this._confermaDisinstalla = null;
+          this._update();
+        }, 6000);
+        this._update();
+        return;
+      }
+      clearTimeout(this._timerConferma);
+      this._confermaDisinstalla = null;
+      this._chiamaServizio(
+        key,
+        "disinstalla",
+        "Disinstallo…",
+        "home_doctor",
+        "disinstalla_marketplace",
+        { chiave: key },
+        "Non è stato possibile disinstallare dal Marketplace."
+      );
     } else if (azione === "disattiva" && key && entity) {
       if (this._confermaDisattiva !== key) {
         // Primo click: chiede conferma inline, si resetta dopo pochi secondi.
@@ -509,10 +546,10 @@ class HomeDoctorPanel extends HTMLElement {
     this._inCorso.set(key, { testo, azione, entityId, timer });
     this._update();
     Promise.resolve(this._hass.callService(dominio, servizio, dati)).catch(
-      () => {
+      (err) => {
         clearTimeout(timer);
         this._inCorso.delete(key);
-        this._mostraAvviso(errore);
+        this._mostraAvviso(err?.message || errore);
         this._update();
       }
     );
@@ -537,7 +574,8 @@ class HomeDoctorPanel extends HTMLElement {
         (stato.azione === "ignora" && chiaviIgnorati.has(key)) ||
         (stato.azione === "ripristina" && chiaviProblemi.has(key)) ||
         (stato.azione === "disattiva" &&
-          this._hass?.states?.[stato.entityId]?.state === "off");
+          this._hass?.states?.[stato.entityId]?.state === "off") ||
+        (stato.azione === "disinstalla" && !chiaviProblemi.has(key));
       if (confermato) {
         clearTimeout(stato.timer);
         this._inCorso.delete(key);
@@ -597,6 +635,7 @@ class HomeDoctorPanel extends HTMLElement {
       this._ignoratiAperti,
       [...this._inCorso.keys()],
       this._confermaDisattiva,
+      this._confermaDisinstalla,
       this._avviso,
       // Gli stati delle automazioni decidono se mostrare "Disattiva".
       problemi
@@ -818,6 +857,24 @@ class HomeDoctorPanel extends HTMLElement {
             data-entity="${escapeHtml(p.entity_id)}"
             aria-label="${conferma ? "Conferma disattivazione" : "Disattiva automazione"}">
             <ha-icon icon="mdi:power"></ha-icon>${conferma ? "Confermi?" : "Disattiva"}
+          </button>`);
+      }
+      if (
+        p.tipo === "marketplace_unused" &&
+        p.marketplace_repository &&
+        (p.entita || []).length <= 1 &&
+        this._hass?.user?.is_admin
+      ) {
+        const conferma = this._confermaDisinstalla === p.key;
+        parti.push(`
+          <button class="azione ${conferma ? "conferma" : ""}"
+            data-azione="disinstalla" data-key="${escapeHtml(p.key)}"
+            aria-label="${conferma ? "Conferma disinstallazione" : "Disinstalla dal Marketplace"}">
+            <ha-icon icon="mdi:package-variant-remove"></ha-icon>${conferma ? "Confermi disinstallazione?" : "Disinstalla"}
+          </button>
+          <button class="azione" data-azione="apri-marketplace"
+            data-repository="${escapeHtml(p.marketplace_repository)}">
+            <ha-icon icon="mdi:store-outline"></ha-icon>Apri nel Marketplace
           </button>`);
       }
       parti.push(`

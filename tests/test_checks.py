@@ -474,6 +474,36 @@ def main():
         {"mqtt"}, dashboard, recorder_uses_mariadb=None)
     assert mp4 == []
 
+    # --- repository Marketplace per il pulsante Disinstalla ---
+    assert checks.marketplace_repository_from_release_url(
+        "https://github.com/piitaya/lovelace-mushroom/releases/tag/v5.4.0"
+    ) == "piitaya/lovelace-mushroom"
+    assert checks.marketplace_repository_from_release_url(
+        "https://example.com/x/y") is None
+    assert checks.marketplace_repository_from_release_url(None) is None
+    mushroom = dict(
+        upd("update.mushroom_update", "Mushroom", "v5.4.0"),
+        release_url="https://github.com/piitaya/lovelace-mushroom/releases/tag/v5.4.0",
+    )
+    mp5 = checks.detect_marketplace_unused([mushroom], set(), dashboard)
+    # dashboard contiene mushroom-light-card? no: contiene mushroom-? si',
+    # "custom:mushroom-light-card" -> usata, silenzio. Senza tag: segnalata.
+    assert mp5 == []
+    mp6 = checks.detect_marketplace_unused(
+        [mushroom], set(), ['{"views":[]}'])
+    assert mp6[0]["marketplace_repository"] == "piitaya/lovelace-mushroom"
+    # duplicato: niente repository (quale copia rimuovere?)
+    dup = [dict(mushroom), dict(mushroom, entity_id="update.mushroom2")]
+    mp7 = checks.detect_marketplace_unused(dup, set(), ['{"views":[]}'])
+    assert mp7 and "marketplace_repository" not in mp7[0]
+    # add-on hassio: niente repository anche con release_url GitHub
+    addon = dict(
+        upd("update.amira_update", "Amira", "4.8.0", "hassio"),
+        release_url="https://github.com/x/amira/releases/tag/1",
+    )
+    mp8 = checks.detect_marketplace_unused([addon], set(), dashboard)
+    assert mp8 and "marketplace_repository" not in mp8[0]
+
 
     # --- risorse di sistema ---
     # auto-rilevamento: esatti standard, prefisso dispositivo, IT

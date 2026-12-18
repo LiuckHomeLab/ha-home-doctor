@@ -62,7 +62,7 @@ PANEL_ELEMENT = "home-doctor-panel"
 FRONTEND_URL = "/home_doctor"
 CARD_URL = "/home_doctor/home-doctor-card.js"
 PANEL_URL = "/home_doctor/home-doctor-panel.js"
-FRONTEND_VERSION = "0.6.0"
+FRONTEND_VERSION = "0.7.0"
 
 NOTIFY_TITLE = "🩺 Home Doctor"
 

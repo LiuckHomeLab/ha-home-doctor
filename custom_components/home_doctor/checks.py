@@ -74,6 +74,7 @@ def _problema(
     dispositivo: str | None = None,
     entita: list[str] | None = None,
     automation_id: str | None = None,
+    marketplace_repository: str | None = None,
 ) -> dict[str, Any]:
     problema = {
         "key": key,
@@ -88,6 +89,8 @@ def _problema(
     }
     if automation_id:
         problema["automation_id"] = str(automation_id)
+    if marketplace_repository:
+        problema["marketplace_repository"] = marketplace_repository
     return problema
 
 
@@ -1006,6 +1009,17 @@ def _normalizza_nome(nome: Any) -> str:
     return re.sub(r"[^a-z0-9]", "", str(nome or "").lower())
 
 
+_RELEASE_URL_REPO = re.compile(
+    r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:/releases(?:/|$)|\.git$|$)"
+)
+
+
+def marketplace_repository_from_release_url(url: Any) -> str | None:
+    """owner/repo dal release_url di una update entity Marketplace."""
+    match = _RELEASE_URL_REPO.match(str(url or "").strip())
+    return match.group(1) if match else None
+
+
 def detect_marketplace_unused(
     update_entities: list[dict[str, Any]],
     active_domains: set[str] | None = None,
@@ -1051,6 +1065,17 @@ def detect_marketplace_unused(
                 dettaglio=dettaglio,
                 gravita=GRAVITA_BASSA,
                 entita=entita or [voce["entity_id"]],
+                # Solo pacchetti Marketplace (non add-on hassio) e solo
+                # se la voce e' una sola: per i duplicati non e' chiaro
+                # quale delle due rimuovere, niente pulsante diretto.
+                marketplace_repository=(
+                    marketplace_repository_from_release_url(
+                        voce.get("release_url")
+                    )
+                    if voce.get("platform") in (None, "marketplace")
+                    and len(entita or [voce["entity_id"]]) == 1
+                    else None
+                ),
             )
         )
 
