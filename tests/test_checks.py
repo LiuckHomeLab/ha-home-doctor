@@ -414,6 +414,21 @@ def main():
          "state": "setup_retry", "disabled": False,
          "entities_total": 7, "entities_enabled": 0,
          "entities_disabled": 7},
+        # regressione riavvio 18/12/2026: servizi caricati senza entita'
+        # (Jarvis API/Cards) e account Meross caricato senza entita'
+        # proprie non sono integrazioni morte
+        {"domain": "jarvis_api", "title": "Jarvis API", "entry_id": "e12",
+         "state": "LOADED", "disabled": False,
+         "entities_total": 0, "entities_enabled": 0,
+         "entities_disabled": 0},
+        {"domain": "jarvis_cards", "title": "Jarvis Cards", "entry_id": "e13",
+         "state": "LOADED", "disabled": False,
+         "entities_total": 0, "entities_enabled": 0,
+         "entities_disabled": 0},
+        {"domain": "meross_lan", "title": "account", "entry_id": "e14",
+         "state": "LOADED", "disabled": False,
+         "entities_total": 0, "entities_enabled": 0,
+         "entities_disabled": 0},
         # disabilitata senza residue: scelta dell'utente, silenzio
         {"domain": "bring", "title": "Bring", "entry_id": "e11",
          "state": "not_loaded", "disabled": True,

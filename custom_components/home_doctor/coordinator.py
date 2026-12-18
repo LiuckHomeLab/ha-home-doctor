@@ -10,11 +10,12 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_STATE_CHANGED
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -117,6 +118,30 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _option(self, key: str, default: Any) -> Any:
         return self.entry.options.get(key, self.entry.data.get(key, default))
+
+    @callback
+    def async_schedule_startup_refresh(self) -> None:
+        """Nuova scansione a HA avviato: la prima gira durante lo startup.
+
+        Al riavvio Home Doctor può partire prima di altre integrazioni:
+        le loro config entry risultano ancora not_loaded e domini attivi
+        come Matter mancano, generando falsi positivi (Jarvis API/Cards,
+        Meross, Matter Hub) che restano fino alla scansione successiva.
+        A avvio completo si ricontrolla dopo 60 s, dando tempo anche
+        alle integrazioni lente di finire il setup.
+        """
+        if self.hass.state is CoreState.running:
+            return
+
+        @callback
+        def _started(_hass: HomeAssistant) -> None:
+            async_call_later(
+                self.hass, 60, lambda _now: self.hass.async_create_task(
+                    self.async_request_refresh()
+                )
+            )
+
+        async_at_started(self.hass, _started)
 
     async def async_load_store(self) -> None:
         stored = await self._store.async_load() or {}
@@ -575,10 +600,16 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             excluded_entities=excluded,
         )
 
-        # Integrazioni in errore e morte/inutilizzate.
+        # Integrazioni in errore e morte/inutilizzate. Solo a HA
+        # completamente avviato: durante lo startup molte entry sono
+        # ancora not_loaded pur essendo in uso (falsi positivi al
+        # riavvio); la scansione programmata a avvio completo li
+        # ricontrolla con lo stato vero.
         config_entries = self._collect_config_entries()
-        problems += detect_integration_errors(config_entries)
-        if self._option(
+        ha_avviato = self.hass.state is CoreState.running
+        if ha_avviato:
+            problems += detect_integration_errors(config_entries)
+        if ha_avviato and self._option(
             CONF_UNUSED_INTEGRATIONS_ENABLED,
             DEFAULT_UNUSED_INTEGRATIONS_ENABLED,
         ):
@@ -586,7 +617,7 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Installato ma non usato (Marketplace/add-on/card): prudente,
         # solo duplicati evidenti e casi con mappa nota.
-        if self._option(
+        if ha_avviato and self._option(
             CONF_MARKETPLACE_UNUSED_ENABLED,
             DEFAULT_MARKETPLACE_UNUSED_ENABLED,
         ):
