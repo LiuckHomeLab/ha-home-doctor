@@ -529,15 +529,22 @@ def extract_references(config: Any) -> tuple[set[str], set[str]]:
             for item in node:
                 visita(item, chiave)
         elif isinstance(node, str):
-            if chiave in ("service", "action"):
-                return  # nome di servizio, non un'entita'
+            if chiave in ("service", "action", "description", "alias"):
+                # Nome di servizio o prosa (es. "notify.famiglia" in
+                # descrizione): non e' un riferimento a un'entita'.
+                return
             valore = node.strip()
             if chiave == "entity_id" and _riferimento_entita_valido(
                 valore, radici_escluse
             ):
                 entities.add(valore)
             for match in _ENTITY_RE.findall(node):
-                if _riferimento_entita_valido(match, radici_escluse):
+                if match.startswith("notify."):
+                    # notify.* in una stringa e' un servizio/gruppo
+                    # legacy (es. notify.famiglia), non un'entita':
+                    # come entita' conta solo sotto chiave entity_id.
+                    notify_targets.add(match)
+                elif _riferimento_entita_valido(match, radici_escluse):
                     entities.add(match)
             if valore.startswith("notify."):
                 notify_targets.add(valore)

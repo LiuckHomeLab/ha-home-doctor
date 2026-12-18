@@ -252,6 +252,32 @@ def main():
     ):
         assert falso_positivo not in rotti_reali[0]["dettaglio"]
 
+    # notify.* come servizio/gruppo legacy e citato in descrizione non
+    # e' un'entita' rotta; come target entity_id invece va verificato.
+    automazioni_notify = [
+        {"entity_id": "automation.allarme_notifiche", "nome": "Allarme",
+         "automation_id": "555",
+         "config": {
+             "alias": "Allarme - Notifiche attivo/disattivo",
+             "description": "Notifica alla famiglia (notify.famiglia).",
+             "actions": [{"action": "notify.famiglia",
+                          "data": {"message": "via notify.famiglia"}}],
+         }},
+        {"entity_id": "automation.notify_rotta", "nome": "Notify rotta",
+         "automation_id": "666",
+         "config": {"actions": [
+             {"action": "notify.send_message",
+              "target": {"entity_id": "notify.telefono_mancante"}},
+         ]}},
+    ]
+    rotti_notify = checks.detect_broken_references(
+        automazioni_notify,
+        {"automation.allarme_notifiche", "automation.notify_rotta"},
+    )
+    assert len(rotti_notify) == 1
+    assert rotti_notify[0]["entity_id"] == "automation.notify_rotta"
+    assert "notify.telefono_mancante" in rotti_notify[0]["dettaglio"]
+
     # --- integrazioni in errore ---
     errori = checks.detect_integration_errors([
         {"domain": "tuya", "title": "Tuya", "entry_id": "a",
