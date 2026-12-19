@@ -32,9 +32,7 @@ class ProblemiSensor(CoordinatorEntity[HomeDoctorCoordinator], SensorEntity):
     _attr_icon = "mdi:stethoscope"
     _attr_native_unit_of_measurement = "problemi"
 
-    @property
-    def suggested_object_id(self) -> str:
-        return "problemi"
+    _attr_suggested_object_id = "problemi"
 
     def __init__(
         self, coordinator: HomeDoctorCoordinator, entry: ConfigEntry
@@ -64,4 +62,5 @@ class ProblemiSensor(CoordinatorEntity[HomeDoctorCoordinator], SensorEntity):
             "problemi_ignorati": data.get("problemi_ignorati", []),
             "storico_punteggio": data.get("storico_punteggio", []),
             "risorse_sistema": data.get("risorse_sistema", {}),
+            "backup": data.get("backup", {}),
         }

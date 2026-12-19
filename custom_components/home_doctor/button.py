@@ -53,9 +53,7 @@ class ControlloOraButton(_HomeDoctorButton):
     _attr_name = "Controllo ora"
     _attr_icon = "mdi:stethoscope"
 
-    @property
-    def suggested_object_id(self) -> str:
-        return "controllo_ora"
+    _attr_suggested_object_id = "controllo_ora"
 
     def __init__(
         self, coordinator: HomeDoctorCoordinator, entry: ConfigEntry
@@ -72,9 +70,7 @@ class NotificaProvaButton(_HomeDoctorButton):
     _attr_name = "Notifica di prova"
     _attr_icon = "mdi:bell-ring-outline"
 
-    @property
-    def suggested_object_id(self) -> str:
-        return "notifica_prova"
+    _attr_suggested_object_id = "notifica_prova"
 
     def __init__(
         self, coordinator: HomeDoctorCoordinator, entry: ConfigEntry
@@ -107,9 +103,7 @@ class ReportProvaButton(_HomeDoctorButton):
     _attr_name = "Report di prova"
     _attr_icon = "mdi:calendar-week"
 
-    @property
-    def suggested_object_id(self) -> str:
-        return "report_prova"
+    _attr_suggested_object_id = "report_prova"
 
     def __init__(
         self, coordinator: HomeDoctorCoordinator, entry: ConfigEntry

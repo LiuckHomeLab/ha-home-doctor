@@ -36,7 +36,12 @@
           "system_disk_threshold": "Disk full threshold",
           "system_disk_critical": "Critical disk threshold (high severity)",
           "system_temperature_threshold": "CPU temperature threshold",
-          "system_sustain_minutes": "Minutes above threshold before flagging CPU/RAM"
+          "system_sustain_minutes": "Minutes above threshold before flagging CPU/RAM",
+          "backup_enabled": "Check backups (age, copy outside the system, retention)",
+          "backup_max_age_days": "Maximum days since the last backup (0 = age check off)",
+          "backup_offsite_required": "Require a copy outside the system (e.g. Google Drive or NAS)",
+          "backup_min_retention_copies": "Minimum copies retention must keep (0 = diagnostics only)",
+          "backup_emergency_kit_confirmed": "I downloaded the emergency kit and keep it outside the system"
         }
       }
     },
@@ -84,7 +89,12 @@
           "system_disk_threshold": "Disk full threshold",
           "system_disk_critical": "Critical disk threshold (high severity)",
           "system_temperature_threshold": "CPU temperature threshold",
-          "system_sustain_minutes": "Minutes above threshold before flagging CPU/RAM"
+          "system_sustain_minutes": "Minutes above threshold before flagging CPU/RAM",
+          "backup_enabled": "Check backups (age, copy outside the system, retention)",
+          "backup_max_age_days": "Maximum days since the last backup (0 = age check off)",
+          "backup_offsite_required": "Require a copy outside the system (e.g. Google Drive or NAS)",
+          "backup_min_retention_copies": "Minimum copies retention must keep (0 = diagnostics only)",
+          "backup_emergency_kit_confirmed": "I downloaded the emergency kit and keep it outside the system"
         }
       }
     }

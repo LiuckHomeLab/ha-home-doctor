@@ -85,7 +85,7 @@ def _problema(
         "gravita": gravita,
         "da_quando": da_quando.isoformat() if da_quando else None,
         "dispositivo": dispositivo,
-        "entita": entita or [entity_id],
+        "entita": entita if entita is not None else [entity_id],
     }
     if automation_id:
         problema["automation_id"] = str(automation_id)
@@ -530,7 +530,7 @@ def extract_references(config: Any) -> tuple[set[str], set[str]]:
                 visita(item, chiave)
         elif isinstance(node, str):
             if chiave in ("service", "action", "description", "alias"):
-                # Nome di servizio o prosa (es. "notify.famiglia" in
+                # Nome di servizio o prosa (es. "notify.gruppo_famiglia" in
                 # descrizione): non e' un riferimento a un'entita'.
                 return
             valore = node.strip()
@@ -541,7 +541,7 @@ def extract_references(config: Any) -> tuple[set[str], set[str]]:
             for match in _ENTITY_RE.findall(node):
                 if match.startswith("notify."):
                     # notify.* in una stringa e' un servizio/gruppo
-                    # legacy (es. notify.famiglia), non un'entita':
+                    # legacy (es. notify.gruppo_famiglia), non un'entita':
                     # come entita' conta solo sotto chiave entity_id.
                     notify_targets.add(match)
                 elif _riferimento_entita_valido(match, radici_escluse):
@@ -1580,3 +1580,351 @@ def detect_system_resources(
             )
         )
     return problems, history
+
+
+# ---------------------------------------------------------------------------
+# Baseline persistente dei problemi (notifiche senza spam al riavvio)
+# ---------------------------------------------------------------------------
+
+
+def valuta_baseline(
+    problems: list[dict[str, Any]],
+    baseline: set[str] | None,
+) -> tuple[list[dict[str, Any]], set[str], bool]:
+    """Confronta i problemi correnti con la baseline salvata.
+
+    Restituisce (problemi_nuovi, nuova_baseline, prima_scansione).
+    - baseline None = prima scansione in assoluto: nessun problema e'
+      "nuovo" (niente spam) e la baseline diventa l'insieme corrente.
+    - Altrimenti sono nuovi solo i problemi la cui chiave non era
+      nella baseline; la nuova baseline e' l'insieme corrente, cosi'
+      i problemi risolti escono dalla baseline (se ricompaiono in
+      futuro verranno rinotificati) e quelli noti restano muti anche
+      dopo un riavvio.
+    Il chiamante decide se adottare la nuova baseline per intero:
+    se la notifica era attiva ma l'invio e' fallito, puo' tenere
+    fuori le chiavi nuove per riprovare alla scansione successiva.
+    """
+    chiavi = {p["key"] for p in problems}
+    if baseline is None:
+        return [], chiavi, True
+    nuovi = [p for p in problems if p["key"] not in baseline]
+    return nuovi, chiavi, False
+
+
+# ---------------------------------------------------------------------------
+# Controllo backup (eta', copia fuori sistema, retention, emergency kit)
+# ---------------------------------------------------------------------------
+# Input normalizzato dal coordinator (manager backup HA + sensori
+# backup, letti in modo difensivo: le API interne possono cambiare
+# forma tra versioni, quindi qui arrivano solo dati gia' estratti):
+# {
+#   "disponibile": bool,           # manager backup leggibile
+#   "backups": [{"date": iso|datetime, "agents": [agent_id, ...],
+#                "protected": bool|None}],
+#   "agenti": [agent_id, ...],     # posizioni note/configurate
+#   "retention": {"copies": int|None, "days": int|None} | None,
+#   "ultimo_automatico_riuscito": iso|None,
+#   "prossimo_automatico": iso|None,
+#   "automatico_configurato": bool|None,   # None = non rilevabile
+#   "evento_tipo": str|None,       # completed/in_progress/failed
+#   "motivo_fallimento": str|None,
+#   "protetti": bool|None,         # backup cifrati (se rilevabile)
+# }
+# Cio' che non e' rilevabile resta None e non genera problemi:
+# nessuna diagnosi inventata. In particolare HA non espone se
+# l'emergency kit e' stato scaricato: lo conferma l'utente nelle
+# opzioni (emergency_kit_confirmed).
+
+TIPO_BACKUP = "backup"
+
+# Agent id delle posizioni locali (sul sistema stesso). Ogni altra
+# posizione (Google Drive, cloud, NAS, rete) conta come copia fuori
+# dal sistema: Home Doctor non puo' sapere se un NAS e' nella stessa
+# stanza o altrove, quindi il dettaglio parla di "altra posizione".
+_AGENTI_LOCALI = {"backup.local", "hassio.local"}
+
+
+def _agente_locale(agent_id: Any) -> bool:
+    agent_id = str(agent_id or "").strip().lower()
+    return agent_id in _AGENTI_LOCALI or agent_id.endswith(".local")
+
+
+def _eta_giorni(now: datetime.datetime, quando: Any) -> float | None:
+    dt = _parse_dt(quando)
+    if dt is None:
+        return None
+    return max(0.0, (now - dt).total_seconds() / 86400)
+
+
+def _fmt_giorni(giorni: float) -> str:
+    if giorni < 1:
+        ore = int(giorni * 24)
+        return "meno di un'ora fa" if ore < 1 else f"{ore} ore fa"
+    interi = int(giorni)
+    return "1 giorno fa" if interi == 1 else f"{interi} giorni fa"
+
+
+def diagnostica_backup(
+    info: dict[str, Any] | None, now: datetime.datetime
+) -> dict[str, Any]:
+    """Riepilogo onesto dello stato backup per sensore/pannello.
+
+    Solo fatti rilevati; i campi non rilevabili restano None e
+    "limiti" dichiara cosa non e' verificabile via API.
+    """
+    info = info or {}
+    backups = [
+        b for b in (info.get("backups") or []) if _parse_dt(b.get("date"))
+    ]
+    backups.sort(key=lambda b: _parse_dt(b["date"]), reverse=True)
+    ultimo = backups[0] if backups else None
+    ultimo_fuori = next(
+        (
+            b
+            for b in backups
+            if any(not _agente_locale(a) for a in (b.get("agents") or []))
+        ),
+        None,
+    )
+    agenti = [str(a) for a in (info.get("agenti") or []) if a]
+    return {
+        "disponibile": bool(info.get("disponibile")),
+        "numero_backup": len(backups) if info.get("disponibile") else None,
+        "ultimo_backup": (
+            _parse_dt(ultimo["date"]).isoformat() if ultimo else None
+        ),
+        "eta_ultimo_backup_giorni": (
+            round(_eta_giorni(now, ultimo["date"]), 2) if ultimo else None
+        ),
+        "posizioni_ultimo_backup": (
+            [str(a) for a in (ultimo.get("agents") or [])] if ultimo else []
+        ),
+        "ultima_copia_altra_posizione": (
+            _parse_dt(ultimo_fuori["date"]).isoformat()
+            if ultimo_fuori
+            else None
+        ),
+        "posizioni_note": agenti,
+        "retention": info.get("retention"),
+        "ultimo_automatico_riuscito": info.get(
+            "ultimo_automatico_riuscito"
+        ),
+        "prossimo_automatico": info.get("prossimo_automatico"),
+        "automatico_configurato": info.get("automatico_configurato"),
+        "backup_cifrati": info.get("protetti"),
+        "limiti": (
+            "Home Assistant non espone se l'emergency kit e' stato "
+            "scaricato ne' dove si trova fisicamente una posizione "
+            "di rete: l'emergency kit va confermato nelle opzioni "
+            "di Home Doctor."
+        ),
+    }
+
+
+def detect_backup_problems(
+    info: dict[str, Any] | None,
+    now: datetime.datetime,
+    *,
+    max_age_days: float = 3,
+    offsite_required: bool = True,
+    min_retention_copies: int = 0,
+    emergency_kit_confirmed: bool = False,
+) -> list[dict[str, Any]]:
+    """Problemi backup integrati nel sistema problemi/notifiche.
+
+    max_age_days 0 = controllo eta' disattivo. La retention genera
+    un problema solo se rilevabile e sotto min_retention_copies
+    (0 = solo diagnostica). L'emergency kit genera un promemoria
+    lieve solo se i backup risultano cifrati e l'utente non ha
+    confermato il download nelle opzioni.
+    """
+    info = info or {}
+    problems: list[dict[str, Any]] = []
+
+    def aggiungi(chiave: str, dettaglio: str, gravita: str,
+                 da_quando: Any = None) -> None:
+        problems.append(
+            _problema(
+                key=f"backup:{chiave}",
+                tipo=TIPO_BACKUP,
+                entity_id="backup.manager",
+                nome="Backup",
+                dettaglio=dettaglio,
+                gravita=gravita,
+                da_quando=_parse_dt(da_quando),
+                entita=[],
+            )
+        )
+
+    if not info.get("disponibile"):
+        # Fallback sensori: se almeno l'ultimo automatico riuscito
+        # e' noto si puo' giudicare l'eta'; altrimenti si dichiara
+        # il limite invece di inventare uno stato.
+        ultimo_auto = info.get("ultimo_automatico_riuscito")
+        eta = _eta_giorni(now, ultimo_auto)
+        if eta is None:
+            aggiungi(
+                "non_verificabile",
+                "Stato dei backup non leggibile dall'API di Home "
+                "Assistant: verifica in Impostazioni → Sistema → "
+                "Backup, oppure disattiva il controllo backup nelle "
+                "opzioni di Home Doctor",
+                GRAVITA_BASSA,
+            )
+            return problems
+        if max_age_days and eta > max_age_days:
+            aggiungi(
+                "vecchio",
+                f"Ultimo backup automatico riuscito "
+                f"{_fmt_giorni(eta)} (soglia {max_age_days:g} giorni); "
+                "elenco completo dei backup non leggibile",
+                GRAVITA_ALTA if eta > 2 * max_age_days else GRAVITA_MEDIA,
+                da_quando=ultimo_auto,
+            )
+        return problems
+
+    backups = [
+        b for b in (info.get("backups") or []) if _parse_dt(b.get("date"))
+    ]
+    backups.sort(key=lambda b: _parse_dt(b["date"]), reverse=True)
+
+    if not backups:
+        aggiungi(
+            "assente",
+            "Nessun backup presente: configura il backup automatico "
+            "in Impostazioni → Sistema → Backup",
+            GRAVITA_ALTA,
+        )
+    else:
+        ultimo = backups[0]
+        eta = _eta_giorni(now, ultimo["date"])
+        vecchio_segnalato = bool(
+            max_age_days and eta is not None and eta > max_age_days
+        )
+        if vecchio_segnalato:
+            aggiungi(
+                "vecchio",
+                f"Ultimo backup {_fmt_giorni(eta)} "
+                f"(soglia {max_age_days:g} giorni): controlla che il "
+                "backup automatico sia attivo e non stia fallendo",
+                GRAVITA_ALTA if eta > 2 * max_age_days else GRAVITA_MEDIA,
+                da_quando=ultimo["date"],
+            )
+        if offsite_required:
+            fuori = [
+                b
+                for b in backups
+                if any(
+                    not _agente_locale(a) for a in (b.get("agents") or [])
+                )
+            ]
+            if not fuori:
+                aggiungi(
+                    "solo_locale",
+                    "I backup esistono solo sul sistema stesso: se il "
+                    "disco si rompe li perdi insieme alla casa. "
+                    "Aggiungi una posizione esterna (es. Google Drive "
+                    "o NAS) in Impostazioni → Sistema → Backup",
+                    GRAVITA_MEDIA,
+                )
+            else:
+                eta_fuori = _eta_giorni(now, fuori[0]["date"])
+                if (
+                    max_age_days
+                    and not vecchio_segnalato
+                    and eta_fuori is not None
+                    and eta_fuori > max_age_days
+                ):
+                    aggiungi(
+                        "copia_esterna_vecchia",
+                        f"Ultima copia in una posizione diversa dal "
+                        f"sistema {_fmt_giorni(eta_fuori)} "
+                        f"(soglia {max_age_days:g} giorni): la copia "
+                        "esterna non si sta aggiornando",
+                        GRAVITA_MEDIA,
+                        da_quando=fuori[0]["date"],
+                    )
+
+    if info.get("automatico_configurato") is False:
+        aggiungi(
+            "automatico_non_configurato",
+            "Backup automatico non configurato: senza, i backup "
+            "dipendono dalla memoria. Configuralo in Impostazioni "
+            "→ Sistema → Backup",
+            GRAVITA_MEDIA,
+        )
+
+    if str(info.get("evento_tipo") or "").lower() == "failed":
+        motivo = str(info.get("motivo_fallimento") or "").strip()
+        aggiungi(
+            "automatico_fallito",
+            "L'ultimo backup automatico e' fallito"
+            + (f": {motivo[:200]}" if motivo else "")
+            + ". Controlla Impostazioni → Sistema → Backup",
+            GRAVITA_ALTA,
+        )
+
+    retention = info.get("retention") or {}
+    copies = retention.get("copies")
+    if (
+        min_retention_copies
+        and isinstance(copies, (int, float))
+        and copies < min_retention_copies
+    ):
+        aggiungi(
+            "retention_bassa",
+            f"La retention conserva {int(copies)} copie di backup "
+            f"automatico, sotto il minimo configurato "
+            f"({int(min_retention_copies)}): un guasto scoperto "
+            "tardi potrebbe non avere una copia sana a cui tornare",
+            GRAVITA_BASSA,
+        )
+
+    if info.get("protetti") and not emergency_kit_confirmed:
+        aggiungi(
+            "emergency_kit",
+            "I backup sono cifrati e non risulta confermato il "
+            "download dell'emergency kit (Home Assistant non puo' "
+            "verificarlo): scaricalo da Impostazioni → Sistema → "
+            "Backup, conservalo fuori dal sistema e conferma nelle "
+            "opzioni di Home Doctor. Senza kit, i backup cifrati "
+            "non sono ripristinabili",
+            GRAVITA_BASSA,
+        )
+
+    return problems
+
+
+def estrai_retention(config: Any) -> dict[str, Any] | None:
+    """Retention {copies, days} da una config backup gia' appiattita.
+
+    Cerca in modo prudente nelle forme note (dict annidati con
+    chiave "retention"); se non trova valori numerici restituisce
+    None: retention non rilevabile, nessun dato inventato.
+    """
+    trovate: list[dict[str, Any]] = []
+
+    def visita(node: Any, profondita: int) -> None:
+        if profondita > 6:
+            return
+        if isinstance(node, dict):
+            for chiave, valore in node.items():
+                if str(chiave).lower() == "retention" and isinstance(
+                    valore, dict
+                ):
+                    trovate.append(valore)
+                visita(valore, profondita + 1)
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                visita(item, profondita + 1)
+
+    visita(config, 0)
+    for retention in trovate:
+        copies = retention.get("copies")
+        days = retention.get("days")
+        copies = int(copies) if isinstance(copies, (int, float)) else None
+        days = int(days) if isinstance(days, (int, float)) else None
+        if copies is not None or days is not None:
+            return {"copies": copies, "days": days}
+    return None

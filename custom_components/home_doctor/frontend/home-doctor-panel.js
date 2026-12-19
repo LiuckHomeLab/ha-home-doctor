@@ -1,4 +1,4 @@
-// Home Doctor Panel v0.7.2 — pannello sidebar incluso nell'integrazione.
+// Home Doctor Panel v0.8.0 — pannello sidebar incluso nell'integrazione.
 // Punteggio salute casa con storico, card per categoria cliccabili,
 // filtri per gravità, ricerca, problemi come card raggruppate per tipo,
 // azioni rapide (apri entità/automazione, disattiva) e problemi ignorati.
@@ -39,7 +39,7 @@ const CATEGORIE = [
     label: "Sistema",
     icon: "mdi:cog-outline",
     color: "var(--primary-color, #03a9f4)",
-    tipi: ["system_resource", "integration_error", "integration_unused", "marketplace_unused", "update_pending"],
+    tipi: ["backup", "system_resource", "integration_error", "integration_unused", "marketplace_unused", "update_pending"],
   },
   {
     id: "fantasmi",
@@ -97,6 +97,12 @@ const TIPI = {
     icon: "mdi:robot-confused-outline",
     suggerimento:
       "Se è stagionale (es. irrigazione in inverno) puoi escluderla; altrimenti controlla perché non scatta più.",
+  },
+  backup: {
+    label: "Backup",
+    icon: "mdi:backup-restore",
+    suggerimento:
+      "Controlla Impostazioni → Sistema → Backup: backup automatico attivo, una copia anche fuori dal sistema (es. Google Drive) ed emergency kit scaricato e conservato altrove. Soglie e conferma emergency kit in Configura Home Doctor.",
   },
   system_resource: {
     label: "Risorse di sistema",
@@ -264,11 +270,14 @@ class HomeDoctorPanel extends HTMLElement {
     const bar = this.shadowRoot.querySelector("#topbar");
     if (!bar) return;
     bar.innerHTML = "";
+    const titolo = document.createElement("div");
+    titolo.className = "top-title";
+    titolo.textContent = "Home Doctor";
     const useHaMenuButton = () => {
       if (!customElements.get("ha-menu-button")) return false;
       const btn = document.createElement("ha-menu-button");
       btn.classList.add("menu-btn");
-      bar.replaceChildren(btn);
+      bar.replaceChildren(btn, titolo);
       this._menuBtn = btn;
       this._syncMenu();
       return true;
@@ -287,7 +296,7 @@ class HomeDoctorPanel extends HTMLElement {
           })
         );
       });
-      bar.replaceChildren(btn);
+      bar.replaceChildren(btn, titolo);
       this._menuBtn = btn;
       // Se ha-menu-button viene definito dopo (caricamento lazy),
       // sostituisci il fallback con l'elemento standard.
@@ -1032,8 +1041,9 @@ class HomeDoctorPanel extends HTMLElement {
       button { font: inherit; cursor: pointer; color: inherit; }
       .page { max-width: 1080px; margin: 0 auto; padding: 20px 20px 40px; }
 
-      .topbar { display: none; align-items: center; margin-bottom: 10px; }
+      .topbar { display: none; align-items: center; gap: 10px; margin-bottom: 10px; }
       .topbar.visibile { display: flex; }
+      .top-title { font-size: 20px; font-weight: 700; }
       .menu-btn { --mdc-icon-button-size: 44px; }
       .menu-fallback { display: inline-flex; align-items: center;
         justify-content: center; width: 44px; height: 44px;

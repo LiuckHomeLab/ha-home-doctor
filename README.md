@@ -26,6 +26,7 @@ quando compare un problema nuovo.
 | Installato ma non usato (Marketplace) | Duplicati evidenti, card frontend mai citate nelle dashboard lette, add-on senza integrazione attiva e integrazioni Marketplace senza configurazione attiva (disattivabile in configurazione) |
 | Aggiornamenti in attesa | Aggiornamenti disponibili da oltre N giorni (predefinito 14, 0 = disattivo) |
 | Batterie in calo rapido | Batterie sopra soglia ma in calo tale da esaurirsi entro circa un mese |
+| Backup | Nessun backup, ultimo backup più vecchio della soglia (predefinito 3 giorni), nessuna copia fuori dal sistema (es. Google Drive o NAS) o copia esterna non aggiornata, backup automatico non configurato o fallito, retention sotto il minimo configurato (se rilevabile) e promemoria emergency kit per i backup cifrati |
 | Risorse di sistema | CPU/RAM sopra soglia in modo sostenuto (predefinito 90% per 10 minuti), disco pieno (85% media, 95% alta), temperatura CPU alta (predefinito 80 °C). Sensori auto-rilevati dall'integrazione integrata System Monitor o configurabili; disattivabile in configurazione |
 
 Ogni problema ha gravità (alta/media/bassa), dettaglio e da quando è
@@ -60,8 +61,10 @@ la rimozione è sempre una scelta esplicita dal pannello (vedi sotto).
 | `button.home_doctor_report_prova` | Invia subito il report settimanale |
 
 Attributi aggiuntivi del sensore: `problemi_ignorati` (problemi
-posticipati/ignorati dal pannello) e `storico_punteggio` (punteggio
-salute giornaliero, ultimi 90 giorni).
+posticipati/ignorati dal pannello), `storico_punteggio` (punteggio
+salute giornaliero, ultimi 90 giorni) e `backup` (diagnostica:
+età ultimo backup, posizioni, retention se rilevabile, prossimo
+automatico e limiti di verificabilità).
 
 Servizi: `home_doctor.ignora_problema` (`chiave`, `giorni`; 0 = per
 sempre), `home_doctor.ripristina_problema` (`chiave`) e
@@ -143,10 +146,26 @@ Impostazioni → Dispositivi e servizi → **Aggiungi integrazione** →
 - **Entità da ignorare**: escludi ciò che sai essere normale
   (TV spenta, tosaerba in letargo invernale…)
 - **Notifica i nuovi problemi** e **destinatari**: una o più entità
-  `notify.*`. La notifica parte solo per problemi nuovi; se un
-  problema si risolve e ricompare, viene rinotificato.
+  `notify.*` (vuoto di default). Home Doctor mantiene una
+  **baseline persistente** dei problemi già noti: al riavvio
+  notifica solo i problemi davvero nuovi rispetto alla baseline
+  salvata, i problemi risolti escono dalla baseline (se
+  ricompaiono vengono rinotificati) e la prima scansione in
+  assoluto crea la baseline senza notifiche. Baseline e notifiche
+  vengono aggiornate solo su scansioni a Home Assistant
+  completamente avviato, così l'elenco parziale dello startup non
+  genera spam; se l'invio di una notifica fallisce, i problemi
+  nuovi restano fuori dalla baseline e vengono riprovati alla
+  scansione successiva.
 - **Giorni prima di segnalare un aggiornamento in attesa**
   (predefinito 14, 0 disattiva).
+- **Controllo backup** (predefinito attivo): giorni massimi
+  dall'ultimo backup (predefinito 3, 0 disattiva il controllo
+  età), copia fuori dal sistema richiesta (predefinito sì: una
+  posizione diversa da quella locale, es. Google Drive o NAS),
+  copie minime di retention (predefinito 0 = retention solo
+  riportata in diagnostica) e conferma emergency kit (vedi
+  Limitazioni).
 - **Report settimanale**: giorno e ora di una notifica di riepilogo
   (punteggio, conteggi, problemi principali) ai destinatari.
 - **Risorse di sistema** (predefinito attivo): per usarlo aggiungi
@@ -192,6 +211,16 @@ riavvii successivi.
 
 ## Limitazioni
 
+- **Emergency kit**: Home Assistant non espone via API se
+  l'emergency kit dei backup cifrati è stato scaricato. Home
+  Doctor lo segnala come promemoria lieve finché non confermi in
+  **Configura Home Doctor** di averlo scaricato e di conservarlo
+  fuori dal sistema; non può verificarlo davvero. Allo stesso
+  modo, una posizione di rete (NAS) conta come copia fuori dal
+  sistema, ma Home Doctor non sa dove si trova fisicamente. Se
+  retention o stato backup non sono leggibili dall'API, vengono
+  dichiarati come non verificabili invece di essere stimati.
+
 - Il controllo dei riferimenti rotti legge `automations.yaml`:
   copre le automazioni create da interfaccia o in quel file, **non**
   quelle definite in package o in altri file YAML. I destinatari
@@ -222,6 +251,16 @@ Home Doctor watches your Home Assistant health and lists problems
 entities, dead/unused integrations, installed-but-unused Marketplace
 items) in a sidebar panel, with optional notifications for new
 problems and a weekly report.
+
+**Persistent baseline (v0.8.0):** notifications fire only for
+problems that are genuinely new compared with the saved baseline;
+resolved problems leave the baseline and the very first scan
+creates it silently. **Backup check (v0.8.0):** last-backup age
+(default 3 days), a copy outside the system (e.g. Google Drive or
+NAS), automatic-backup failures, retention when readable, and an
+emergency-kit reminder for encrypted backups — Home Assistant does
+not expose whether the kit was downloaded, so you confirm it in the
+options.
 
 **System resources (v0.6.0):** add the built-in **System Monitor**
 integration and enable its CPU, memory, disk and temperature

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import json
 import logging
@@ -21,6 +22,10 @@ from homeassistant.util import dt as dt_util
 
 from .checks import (
     aggiorna_storico_punteggio,
+    detect_backup_problems,
+    diagnostica_backup,
+    estrai_retention,
+    valuta_baseline,
     detect_battery_drain,
     detect_broken_references,
     detect_integration_errors,
@@ -37,6 +42,11 @@ from .checks import (
     update_resource_history,
 )
 from .const import (
+    CONF_BACKUP_EMERGENCY_KIT_CONFIRMED,
+    CONF_BACKUP_ENABLED,
+    CONF_BACKUP_MAX_AGE_DAYS,
+    CONF_BACKUP_MIN_RETENTION_COPIES,
+    CONF_BACKUP_OFFSITE_REQUIRED,
     CONF_BATTERY_THRESHOLD,
     CONF_EXCLUDED_ENTITIES,
     CONF_NOTIFY_ENABLED,
@@ -60,6 +70,11 @@ from .const import (
     CONF_SYSTEM_SUSTAIN_MINUTES,
     CONF_SYSTEM_TEMPERATURE_ENTITY,
     CONF_SYSTEM_TEMPERATURE_THRESHOLD,
+    DEFAULT_BACKUP_EMERGENCY_KIT_CONFIRMED,
+    DEFAULT_BACKUP_ENABLED,
+    DEFAULT_BACKUP_MAX_AGE_DAYS,
+    DEFAULT_BACKUP_MIN_RETENTION_COPIES,
+    DEFAULT_BACKUP_OFFSITE_REQUIRED,
     DEFAULT_BATTERY_THRESHOLD,
     DEFAULT_REFRESH_MINUTES,
     DEFAULT_STALE_AUTOMATION_DAYS,
@@ -108,6 +123,10 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._first_seen: dict[str, str] = {}
         self._notified: set[str] = set()
+        # Baseline persistente: chiavi dei problemi gia' noti.
+        # None/non inizializzata = prima scansione in assoluto.
+        self._baseline: set[str] = set()
+        self._baseline_inizializzata = False
         self._ignored: dict[str, str | None] = {}
         self._battery_history: dict[str, list[list[Any]]] = {}
         self._score_history: list[dict[str, Any]] = []
@@ -134,12 +153,15 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
 
         @callback
+        def _refresh(_now: datetime.datetime) -> None:
+            self.hass.async_create_task(self.async_request_refresh())
+
+        @callback
         def _started(_hass: HomeAssistant) -> None:
-            async_call_later(
-                self.hass, 60, lambda _now: self.hass.async_create_task(
-                    self.async_request_refresh()
-                )
-            )
+            # _refresh deve restare una @callback: una lambda normale
+            # viene eseguita in executor da async_call_later e
+            # hass.async_create_task da lì è vietato (thread-safety).
+            async_call_later(self.hass, 60, _refresh)
 
         async_at_started(self.hass, _started)
 
@@ -147,6 +169,17 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         stored = await self._store.async_load() or {}
         self._first_seen = stored.get("first_seen", {})
         self._notified = set(stored.get("notified", []))
+        if "baseline_problemi" in stored:
+            self._baseline = set(stored.get("baseline_problemi") or [])
+            self._baseline_inizializzata = bool(
+                stored.get("baseline_inizializzata")
+            )
+        elif stored:
+            # Migrazione da versioni precedenti: le chiavi gia'
+            # notificate diventano la baseline, cosi' l'aggiornamento
+            # non rinotifica i problemi gia' noti.
+            self._baseline = set(self._notified)
+            self._baseline_inizializzata = True
         self._ignored = stored.get("ignored", {})
         self._battery_history = stored.get("battery_history", {})
         self._score_history = stored.get("score_history", [])
@@ -159,6 +192,8 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             {
                 "first_seen": self._first_seen,
                 "notified": sorted(self._notified),
+                "baseline_problemi": sorted(self._baseline),
+                "baseline_inizializzata": self._baseline_inizializzata,
                 "ignored": self._ignored,
                 "battery_history": self._battery_history,
                 "score_history": self._score_history,
@@ -502,6 +537,211 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception:  # noqa: BLE001
             return None
 
+
+    @staticmethod
+    def _plain_backup_config(
+        value: Any, depth: int = 0, _seen: set[int] | None = None
+    ) -> Any:
+        """Appiattisce la config backup in dict/list/primitivi.
+
+        Le API interne del manager backup possono cambiare forma tra
+        versioni: qui si estrae solo cio' che serve e si scartano
+        sempre chiavi sensibili (password/chiave di cifratura): non
+        devono mai finire in attributi o diagnostica.
+        """
+        if depth > 6 or value is None or isinstance(
+            value, (bool, int, float, str)
+        ):
+            return value if depth <= 6 else None
+        if isinstance(value, datetime.datetime):
+            return value.isoformat()
+        if dataclasses.is_dataclass(value) and not isinstance(value, type):
+            value = dataclasses.asdict(value)
+        _seen = _seen if _seen is not None else set()
+        if id(value) in _seen:
+            return None
+        _seen = _seen | {id(value)}
+        if isinstance(value, dict):
+            plain: dict[str, Any] = {}
+            for key, item in value.items():
+                key_str = str(key)
+                lowered = key_str.lower()
+                if any(
+                    parola in lowered
+                    for parola in (
+                        "password", "secret", "token",
+                        "encryption_key", "private",
+                    )
+                ):
+                    continue
+                plain[key_str] = HomeDoctorCoordinator._plain_backup_config(
+                    item, depth + 1, _seen
+                )
+            return plain
+        if isinstance(value, (list, tuple, set)):
+            return [
+                HomeDoctorCoordinator._plain_backup_config(item, depth + 1, _seen)
+                for item in value
+            ]
+        # Solo oggetti del componente backup: mai seguire riferimenti
+        # generici (hass, store, ...) che porterebbero ovunque.
+        if hasattr(value, "__dict__") and type(value).__module__.startswith(
+            "homeassistant.components.backup"
+        ):
+            return HomeDoctorCoordinator._plain_backup_config(
+                vars(value), depth + 1, _seen
+            )
+        return None
+
+    @staticmethod
+    def _find_backup_value(node: Any, keys: set[str]) -> list[Any]:
+        """Valori di chiavi note in una config appiattita (ricorsivo)."""
+        trovati: list[Any] = []
+        if isinstance(node, dict):
+            for key, item in node.items():
+                if str(key).lower() in keys:
+                    trovati.append(item)
+                trovati.extend(
+                    HomeDoctorCoordinator._find_backup_value(item, keys)
+                )
+        elif isinstance(node, list):
+            for item in node:
+                trovati.extend(
+                    HomeDoctorCoordinator._find_backup_value(item, keys)
+                )
+        return trovati
+
+    def _collect_backup_info(
+        self, states: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Stato backup da manager HA + sensori backup (difensivo).
+
+        Ogni campo non rilevabile resta None: la logica in checks.py
+        dichiara il limite invece di inventare dati. Da chiamare
+        solo a HA completamente avviato.
+        """
+        info: dict[str, Any] = {
+            "disponibile": False,
+            "backups": [],
+            "agenti": [],
+            "retention": None,
+            "ultimo_automatico_riuscito": None,
+            "prossimo_automatico": None,
+            "automatico_configurato": None,
+            "evento_tipo": None,
+            "motivo_fallimento": None,
+            "protetti": None,
+        }
+        # Sensori/evento dell'integrazione backup integrata: utili
+        # anche se il manager non fosse leggibile.
+        for state in states:
+            entity_id = state["entity_id"]
+            valore = state.get("state")
+            attrs = state.get("attributes", {})
+            if entity_id.endswith("last_successful_automatic_backup"):
+                if valore not in (None, "unknown", "unavailable"):
+                    info["ultimo_automatico_riuscito"] = valore
+            elif entity_id.endswith("next_scheduled_automatic_backup"):
+                if valore not in (None, "unknown", "unavailable"):
+                    info["prossimo_automatico"] = valore
+            elif entity_id == "event.backup_automatic_backup" or (
+                entity_id.startswith("event.")
+                and entity_id.endswith("automatic_backup")
+            ):
+                info["evento_tipo"] = attrs.get("event_type")
+                info["motivo_fallimento"] = attrs.get("failed_reason")
+        if info["prossimo_automatico"]:
+            info["automatico_configurato"] = True
+
+        try:
+            from homeassistant.components.backup import async_get_manager
+
+            manager = async_get_manager(self.hass)
+        except Exception:  # noqa: BLE001 - backup non disponibile
+            _LOGGER.debug("Manager backup non leggibile", exc_info=True)
+            return info
+
+        backups_raw = getattr(manager, "backups", None)
+        if isinstance(backups_raw, dict):
+            backups_raw = list(backups_raw.values())
+        if not isinstance(backups_raw, (list, tuple)):
+            return info
+        info["disponibile"] = True
+
+        agenti_noti: set[str] = set()
+        protetti_visti: list[bool] = []
+        for backup in backups_raw:
+            def campo(nome: str, _b: Any = backup) -> Any:
+                if isinstance(_b, dict):
+                    return _b.get(nome)
+                return getattr(_b, nome, None)
+
+            agents_raw = campo("agents") or {}
+            if isinstance(agents_raw, dict):
+                agent_ids = [str(a) for a in agents_raw]
+                copie = list(agents_raw.values())
+            elif isinstance(agents_raw, (list, tuple, set)):
+                agent_ids = [str(a) for a in agents_raw]
+                copie = []
+            else:
+                agent_ids, copie = [], []
+            agenti_noti.update(agent_ids)
+            protected = campo("protected")
+            for copia in copie:
+                copia_protected = (
+                    copia.get("protected")
+                    if isinstance(copia, dict)
+                    else getattr(copia, "protected", None)
+                )
+                if isinstance(copia_protected, bool):
+                    protetti_visti.append(copia_protected)
+            if isinstance(protected, bool):
+                protetti_visti.append(protected)
+            info["backups"].append(
+                {
+                    "date": campo("date"),
+                    "agents": agent_ids,
+                    "protected": protected,
+                }
+            )
+
+        agents_raw = getattr(manager, "agents", None)
+        if isinstance(agents_raw, dict):
+            agenti_noti.update(str(a) for a in agents_raw)
+        elif isinstance(agents_raw, (list, tuple)):
+            for agent in agents_raw:
+                domain = getattr(agent, "domain", None)
+                unique_id = getattr(agent, "unique_id", None)
+                agent_id = getattr(agent, "id", None) or (
+                    f"{domain}.{unique_id}" if domain and unique_id else None
+                )
+                if agent_id:
+                    agenti_noti.add(str(agent_id))
+        info["agenti"] = sorted(agenti_noti)
+
+        config_raw = getattr(manager, "config", None)
+        if config_raw is not None and hasattr(config_raw, "data"):
+            config_raw = config_raw.data
+        plain = self._plain_backup_config(config_raw)
+        if plain is not None:
+            info["retention"] = estrai_retention(plain)
+            for valore in self._find_backup_value(plain, {"protected"}):
+                if isinstance(valore, bool):
+                    protetti_visti.append(valore)
+            if info["automatico_configurato"] is None:
+                for valore in self._find_backup_value(
+                    plain, {"automatic_backup_enabled", "schedule"}
+                ):
+                    if isinstance(valore, bool):
+                        info["automatico_configurato"] = valore
+                        break
+                    if valore:
+                        info["automatico_configurato"] = True
+                        break
+        if protetti_visti:
+            info["protetti"] = any(protetti_visti)
+        return info
+
     async def _async_notify(self, title: str, message: str) -> bool:
         targets = self._option(CONF_NOTIFY_TARGETS, [])
         if not targets:
@@ -729,6 +969,54 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "Controllo risorse sistema fallito", exc_info=True
                 )
 
+        # Controllo backup: solo a HA avviato (manager pronto e
+        # elenco completo, niente falsi "nessun backup" allo startup).
+        backup_info: dict[str, Any] = {"controllo_attivo": False}
+        if ha_avviato and self._option(
+            CONF_BACKUP_ENABLED, DEFAULT_BACKUP_ENABLED
+        ):
+            try:
+                raccolte = self._collect_backup_info(states)
+                problems += detect_backup_problems(
+                    raccolte,
+                    now,
+                    max_age_days=float(
+                        self._option(
+                            CONF_BACKUP_MAX_AGE_DAYS,
+                            DEFAULT_BACKUP_MAX_AGE_DAYS,
+                        )
+                    ),
+                    offsite_required=bool(
+                        self._option(
+                            CONF_BACKUP_OFFSITE_REQUIRED,
+                            DEFAULT_BACKUP_OFFSITE_REQUIRED,
+                        )
+                    ),
+                    min_retention_copies=int(
+                        self._option(
+                            CONF_BACKUP_MIN_RETENTION_COPIES,
+                            DEFAULT_BACKUP_MIN_RETENTION_COPIES,
+                        )
+                    ),
+                    emergency_kit_confirmed=bool(
+                        self._option(
+                            CONF_BACKUP_EMERGENCY_KIT_CONFIRMED,
+                            DEFAULT_BACKUP_EMERGENCY_KIT_CONFIRMED,
+                        )
+                    ),
+                )
+                backup_info = {
+                    "controllo_attivo": True,
+                    **diagnostica_backup(raccolte, now),
+                }
+            except Exception:  # noqa: BLE001 - controllo opzionale
+                _LOGGER.debug("Controllo backup fallito", exc_info=True)
+                backup_info = {
+                    "controllo_attivo": True,
+                    "disponibile": False,
+                    "limiti": "Controllo backup non riuscito in questa scansione.",
+                }
+
         problems = sort_problems(problems)
         problems, ignorati, self._ignored = filter_ignored(
             problems, self._ignored, now
@@ -739,13 +1027,41 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._score_history, punteggio, now
         )
 
-        chiavi = {p["key"] for p in problems}
-        nuovi = [p for p in problems if p["key"] not in self._notified]
-        self._notified &= chiavi
-        if nuovi and self._option(CONF_NOTIFY_ENABLED, False):
-            title, message = build_notification(nuovi)
-            if await self._async_notify(title, message):
-                self._notified |= {p["key"] for p in nuovi}
+        # Baseline persistente: notifica solo problemi davvero nuovi
+        # rispetto alla baseline salvata. Solo su scansioni a HA
+        # avviato: durante lo startup l'elenco e' incompleto e
+        # aggiornare la baseline farebbe rinotificare al riavvio
+        # problemi gia' noti (o inizializzarla su dati parziali).
+        if ha_avviato:
+            nuovi, nuova_baseline, prima_scansione = valuta_baseline(
+                problems,
+                self._baseline if self._baseline_inizializzata else None,
+            )
+            if prima_scansione:
+                # Prima scansione in assoluto: baseline senza spam.
+                self._baseline = nuova_baseline
+                self._baseline_inizializzata = True
+            elif nuovi and self._option(CONF_NOTIFY_ENABLED, False):
+                title, message = build_notification(nuovi)
+                try:
+                    inviata = await self._async_notify(title, message)
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("Notifica nuovi problemi fallita")
+                    inviata = False
+                # Se l'invio fallisce, i nuovi restano fuori dalla
+                # baseline e vengono riprovati alla prossima
+                # scansione; i risolti escono comunque.
+                self._baseline = (
+                    nuova_baseline
+                    if inviata
+                    else nuova_baseline - {p["key"] for p in nuovi}
+                )
+            else:
+                # Nessun nuovo, oppure notifiche spente: i problemi
+                # presenti diventano noti (niente spam se le
+                # notifiche vengono attivate in seguito).
+                self._baseline = nuova_baseline
+            self._notified = set(self._baseline)
 
         await self._maybe_weekly_report(problems, now)
         await self._async_save_store()
@@ -764,4 +1080,6 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "punteggio_salute": punteggio,
             "storico_punteggio": self._score_history,
             "risorse_sistema": risorse_sistema,
+            "backup": backup_info,
+            "baseline_problemi": sorted(self._baseline),
         }

@@ -36,7 +36,12 @@
           "system_disk_threshold": "Soglia disco pieno",
           "system_disk_critical": "Soglia disco critico (gravità alta)",
           "system_temperature_threshold": "Soglia temperatura CPU",
-          "system_sustain_minutes": "Minuti sopra soglia prima di segnalare CPU/RAM"
+          "system_sustain_minutes": "Minuti sopra soglia prima di segnalare CPU/RAM",
+          "backup_enabled": "Controlla i backup (età, copia fuori dal sistema, retention)",
+          "backup_max_age_days": "Giorni massimi dall'ultimo backup (0 = controllo età disattivo)",
+          "backup_offsite_required": "Richiedi una copia fuori dal sistema (es. Google Drive o NAS)",
+          "backup_min_retention_copies": "Copie minime da conservare con la retention (0 = solo diagnostica)",
+          "backup_emergency_kit_confirmed": "Ho scaricato l'emergency kit e lo conservo fuori dal sistema"
         }
       }
     },
@@ -84,7 +89,12 @@
           "system_disk_threshold": "Soglia disco pieno",
           "system_disk_critical": "Soglia disco critico (gravità alta)",
           "system_temperature_threshold": "Soglia temperatura CPU",
-          "system_sustain_minutes": "Minuti sopra soglia prima di segnalare CPU/RAM"
+          "system_sustain_minutes": "Minuti sopra soglia prima di segnalare CPU/RAM",
+          "backup_enabled": "Controlla i backup (età, copia fuori dal sistema, retention)",
+          "backup_max_age_days": "Giorni massimi dall'ultimo backup (0 = controllo età disattivo)",
+          "backup_offsite_required": "Richiedi una copia fuori dal sistema (es. Google Drive o NAS)",
+          "backup_min_retention_copies": "Copie minime da conservare con la retention (0 = solo diagnostica)",
+          "backup_emergency_kit_confirmed": "Ho scaricato l'emergency kit e lo conservo fuori dal sistema"
         }
       }
     }

@@ -35,9 +35,7 @@ class ProblemiPresentiBinarySensor(
     _attr_icon = "mdi:heart-pulse"
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
 
-    @property
-    def suggested_object_id(self) -> str:
-        return "problemi_presenti"
+    _attr_suggested_object_id = "problemi_presenti"
 
     def __init__(
         self, coordinator: HomeDoctorCoordinator, entry: ConfigEntry

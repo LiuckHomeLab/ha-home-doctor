@@ -674,6 +674,161 @@ def main():
         disk_threshold=60, disk_critical=65)
     assert probs[0]["gravita"] == "alta"
 
+
+    # --- baseline persistente: prima scansione senza spam, poi solo
+    # problemi davvero nuovi; risolti fuori dalla baseline ---
+    def prob(key):
+        return {"key": key}
+
+    nuovi, baseline, prima = checks.valuta_baseline(
+        [prob("a"), prob("b")], None)
+    assert prima and nuovi == [] and baseline == {"a", "b"}
+    # riavvio: stessi problemi, nessuna notifica
+    nuovi, baseline, prima = checks.valuta_baseline(
+        [prob("a"), prob("b")], baseline)
+    assert not prima and nuovi == [] and baseline == {"a", "b"}
+    # problema nuovo + uno risolto: notifica solo il nuovo, il
+    # risolto esce dalla baseline
+    nuovi, baseline, _ = checks.valuta_baseline(
+        [prob("b"), prob("c")], baseline)
+    assert [p["key"] for p in nuovi] == ["c"]
+    assert baseline == {"b", "c"}
+    # il risolto ricompare: e' di nuovo nuovo
+    nuovi, baseline, _ = checks.valuta_baseline(
+        [prob("a"), prob("b"), prob("c")], baseline)
+    assert [p["key"] for p in nuovi] == ["a"]
+    # nessun problema: baseline vuota
+    nuovi, baseline, _ = checks.valuta_baseline([], baseline)
+    assert nuovi == [] and baseline == set()
+
+    # --- controllo backup (info normalizzata, mock) ---
+    def backup_info(**kw):
+        base = {
+            "disponibile": True,
+            "backups": [],
+            "agenti": ["backup.local", "google_drive.abc"],
+            "retention": {"copies": 3, "days": None},
+            "ultimo_automatico_riuscito": None,
+            "prossimo_automatico": None,
+            "automatico_configurato": True,
+            "evento_tipo": "completed",
+            "motivo_fallimento": None,
+            "protetti": True,
+        }
+        base.update(kw)
+        return base
+
+    def giorni_fa(g):
+        return (NOW - datetime.timedelta(days=g)).isoformat()
+
+    # sano: recente, copia Drive, kit confermato -> nessun problema
+    sano = backup_info(backups=[
+        {"date": giorni_fa(1),
+         "agents": ["backup.local", "google_drive.abc"]}])
+    assert checks.detect_backup_problems(
+        sano, NOW, emergency_kit_confirmed=True) == []
+    # kit non confermato + backup cifrati -> promemoria lieve
+    probs = checks.detect_backup_problems(sano, NOW)
+    assert [(p["key"], p["gravita"]) for p in probs] == [
+        ("backup:emergency_kit", "bassa")]
+    assert "non puo' verificarlo" in probs[0]["dettaglio"]
+    # backup non cifrati: nessun promemoria kit
+    assert checks.detect_backup_problems(
+        backup_info(protetti=False, backups=sano["backups"]), NOW) == []
+    # nessun backup -> alta, senza duplicare solo_locale
+    probs = checks.detect_backup_problems(
+        backup_info(), NOW, emergency_kit_confirmed=True)
+    assert [(p["key"], p["gravita"]) for p in probs] == [
+        ("backup:assente", "alta")]
+    # vecchio (5 giorni, soglia 3) -> media; molto vecchio -> alta
+    vecchio = backup_info(backups=[
+        {"date": giorni_fa(5),
+         "agents": ["backup.local", "google_drive.abc"]}])
+    probs = checks.detect_backup_problems(
+        vecchio, NOW, emergency_kit_confirmed=True)
+    assert [(p["key"], p["gravita"]) for p in probs] == [
+        ("backup:vecchio", "media")]
+    probs = checks.detect_backup_problems(
+        backup_info(backups=[{"date": giorni_fa(10),
+                              "agents": ["google_drive.abc"]}]),
+        NOW, emergency_kit_confirmed=True)
+    assert probs[0]["gravita"] == "alta"
+    # soglia eta' 0 = controllo disattivo
+    assert checks.detect_backup_problems(
+        vecchio, NOW, max_age_days=0,
+        emergency_kit_confirmed=True) == []
+    # solo locale -> media; disattivabile
+    solo_locale = backup_info(backups=[
+        {"date": giorni_fa(1), "agents": ["backup.local"]}])
+    probs = checks.detect_backup_problems(
+        solo_locale, NOW, emergency_kit_confirmed=True)
+    assert [p["key"] for p in probs] == ["backup:solo_locale"]
+    assert checks.detect_backup_problems(
+        solo_locale, NOW, offsite_required=False,
+        emergency_kit_confirmed=True) == []
+    # copia esterna vecchia ma locale recente
+    probs = checks.detect_backup_problems(
+        backup_info(backups=[
+            {"date": giorni_fa(1), "agents": ["backup.local"]},
+            {"date": giorni_fa(9), "agents": ["google_drive.abc"]},
+        ]),
+        NOW, emergency_kit_confirmed=True)
+    assert [p["key"] for p in probs] == ["backup:copia_esterna_vecchia"]
+    # automatico non configurato / fallito
+    probs = checks.detect_backup_problems(
+        backup_info(backups=sano["backups"],
+                    automatico_configurato=False),
+        NOW, emergency_kit_confirmed=True)
+    assert [p["key"] for p in probs] == [
+        "backup:automatico_non_configurato"]
+    probs = checks.detect_backup_problems(
+        backup_info(backups=sano["backups"], evento_tipo="failed",
+                    motivo_fallimento="posizione non raggiungibile"),
+        NOW, emergency_kit_confirmed=True)
+    assert [(p["key"], p["gravita"]) for p in probs] == [
+        ("backup:automatico_fallito", "alta")]
+    assert "posizione non raggiungibile" in probs[0]["dettaglio"]
+    # retention: solo se rilevabile e sotto il minimo configurato
+    assert checks.detect_backup_problems(
+        sano, NOW, emergency_kit_confirmed=True,
+        min_retention_copies=3) == []
+    probs = checks.detect_backup_problems(
+        sano, NOW, emergency_kit_confirmed=True,
+        min_retention_copies=7)
+    assert [p["key"] for p in probs] == ["backup:retention_bassa"]
+    assert checks.detect_backup_problems(
+        backup_info(backups=sano["backups"], retention=None),
+        NOW, emergency_kit_confirmed=True,
+        min_retention_copies=7) == []
+    # manager non leggibile: limite dichiarato, nessun dato inventato
+    probs = checks.detect_backup_problems(
+        {"disponibile": False}, NOW)
+    assert [(p["key"], p["gravita"]) for p in probs] == [
+        ("backup:non_verificabile", "bassa")]
+    # fallback sensore ultimo automatico riuscito
+    probs = checks.detect_backup_problems(
+        {"disponibile": False,
+         "ultimo_automatico_riuscito": giorni_fa(8)}, NOW)
+    assert [p["key"] for p in probs] == ["backup:vecchio"]
+    assert checks.detect_backup_problems(
+        {"disponibile": False,
+         "ultimo_automatico_riuscito": giorni_fa(1)}, NOW) == []
+    # diagnostica: fatti + limiti, retention riportata
+    diag = checks.diagnostica_backup(sano, NOW)
+    assert diag["numero_backup"] == 1
+    assert diag["eta_ultimo_backup_giorni"] == 1.0
+    assert diag["retention"] == {"copies": 3, "days": None}
+    assert "emergency kit" in diag["limiti"]
+    # estrazione retention da forme config diverse / assente
+    assert checks.estrai_retention(
+        {"retention": {"copies": 3, "days": None}}) == {
+        "copies": 3, "days": None}
+    assert checks.estrai_retention(
+        {"automatic_backup": {"retention": {"days": 14}}}) == {
+        "copies": None, "days": 14}
+    assert checks.estrai_retention({"agents": {}}) is None
+    assert checks.estrai_retention(None) is None
+
     print(f"OK: {len(problems)} problemi rilevati come atteso")
     for p in problems:
         print(f" - [{p['gravita']}] {p['tipo']}: {p['nome']} — {p['dettaglio']}")

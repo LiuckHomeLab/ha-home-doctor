@@ -25,6 +25,11 @@ CONF_SYSTEM_DISK_THRESHOLD = "system_disk_threshold"
 CONF_SYSTEM_DISK_CRITICAL = "system_disk_critical"
 CONF_SYSTEM_TEMPERATURE_THRESHOLD = "system_temperature_threshold"
 CONF_SYSTEM_SUSTAIN_MINUTES = "system_sustain_minutes"
+CONF_BACKUP_ENABLED = "backup_enabled"
+CONF_BACKUP_MAX_AGE_DAYS = "backup_max_age_days"
+CONF_BACKUP_OFFSITE_REQUIRED = "backup_offsite_required"
+CONF_BACKUP_MIN_RETENTION_COPIES = "backup_min_retention_copies"
+CONF_BACKUP_EMERGENCY_KIT_CONFIRMED = "backup_emergency_kit_confirmed"
 # Soglie unavailable per dominio: chiave opzione -> dominio HA.
 DOMAIN_HOURS_OPTIONS = {
     "unavailable_hours_light": "light",
@@ -54,6 +59,14 @@ DEFAULT_SYSTEM_DISK_THRESHOLD = 85
 DEFAULT_SYSTEM_DISK_CRITICAL = 95
 DEFAULT_SYSTEM_TEMPERATURE_THRESHOLD = 80
 DEFAULT_SYSTEM_SUSTAIN_MINUTES = 10
+DEFAULT_BACKUP_ENABLED = True
+DEFAULT_BACKUP_MAX_AGE_DAYS = 3
+DEFAULT_BACKUP_OFFSITE_REQUIRED = True
+# 0 = retention solo riportata in diagnostica, nessun problema.
+DEFAULT_BACKUP_MIN_RETENTION_COPIES = 0
+# HA non espone se l'emergency kit e' stato scaricato: lo conferma
+# l'utente nelle opzioni. Nessun default personale.
+DEFAULT_BACKUP_EMERGENCY_KIT_CONFIRMED = False
 
 PANEL_URL_PATH = "home-doctor"
 PANEL_TITLE = "Home Doctor"
@@ -62,7 +75,7 @@ PANEL_ELEMENT = "home-doctor-panel"
 FRONTEND_URL = "/home_doctor"
 CARD_URL = "/home_doctor/home-doctor-card.js"
 PANEL_URL = "/home_doctor/home-doctor-panel.js"
-FRONTEND_VERSION = "0.7.2"
+FRONTEND_VERSION = "0.8.0"
 
 NOTIFY_TITLE = "🩺 Home Doctor"
 
@@ -81,6 +94,7 @@ TIPO_LABELS = {
     "integration_unused": "Integrazioni morte o inutilizzate",
     "marketplace_unused": "Installato ma non usato (Marketplace)",
     "system_resource": "Risorse di sistema",
+    "backup": "Backup",
 }
 
 

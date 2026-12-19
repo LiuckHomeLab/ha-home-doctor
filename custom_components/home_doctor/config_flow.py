@@ -11,6 +11,11 @@ from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_BACKUP_EMERGENCY_KIT_CONFIRMED,
+    CONF_BACKUP_ENABLED,
+    CONF_BACKUP_MAX_AGE_DAYS,
+    CONF_BACKUP_MIN_RETENTION_COPIES,
+    CONF_BACKUP_OFFSITE_REQUIRED,
     CONF_BATTERY_THRESHOLD,
     CONF_EXCLUDED_ENTITIES,
     CONF_NOTIFY_ENABLED,
@@ -34,6 +39,11 @@ from .const import (
     CONF_SYSTEM_SUSTAIN_MINUTES,
     CONF_SYSTEM_TEMPERATURE_ENTITY,
     CONF_SYSTEM_TEMPERATURE_THRESHOLD,
+    DEFAULT_BACKUP_EMERGENCY_KIT_CONFIRMED,
+    DEFAULT_BACKUP_ENABLED,
+    DEFAULT_BACKUP_MAX_AGE_DAYS,
+    DEFAULT_BACKUP_MIN_RETENTION_COPIES,
+    DEFAULT_BACKUP_OFFSITE_REQUIRED,
     DEFAULT_BATTERY_THRESHOLD,
     DEFAULT_STALE_AUTOMATION_DAYS,
     DEFAULT_UNAVAILABLE_HOURS,
@@ -168,6 +178,39 @@ def _schema(defaults: dict[str, Any]) -> vol.Schema:
                 ),
             ): selector.TimeSelector(),
             vol.Required(
+                CONF_BACKUP_ENABLED,
+                default=defaults.get(
+                    CONF_BACKUP_ENABLED, DEFAULT_BACKUP_ENABLED
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_BACKUP_MAX_AGE_DAYS,
+                default=defaults.get(
+                    CONF_BACKUP_MAX_AGE_DAYS, DEFAULT_BACKUP_MAX_AGE_DAYS
+                ),
+            ): _number(0, 365, "giorni"),
+            vol.Required(
+                CONF_BACKUP_OFFSITE_REQUIRED,
+                default=defaults.get(
+                    CONF_BACKUP_OFFSITE_REQUIRED,
+                    DEFAULT_BACKUP_OFFSITE_REQUIRED,
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_BACKUP_MIN_RETENTION_COPIES,
+                default=defaults.get(
+                    CONF_BACKUP_MIN_RETENTION_COPIES,
+                    DEFAULT_BACKUP_MIN_RETENTION_COPIES,
+                ),
+            ): _number(0, 365, "copie"),
+            vol.Required(
+                CONF_BACKUP_EMERGENCY_KIT_CONFIRMED,
+                default=defaults.get(
+                    CONF_BACKUP_EMERGENCY_KIT_CONFIRMED,
+                    DEFAULT_BACKUP_EMERGENCY_KIT_CONFIRMED,
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
                 CONF_SYSTEM_RESOURCES_ENABLED,
                 default=defaults.get(
                     CONF_SYSTEM_RESOURCES_ENABLED,
@@ -276,6 +319,23 @@ def _data(user_input: dict[str, Any]) -> dict[str, Any]:
         ),
         CONF_WEEKLY_REPORT_TIME: str(
             user_input.get(CONF_WEEKLY_REPORT_TIME, DEFAULT_WEEKLY_REPORT_TIME)
+        ),
+        CONF_BACKUP_ENABLED: user_input.get(
+            CONF_BACKUP_ENABLED, DEFAULT_BACKUP_ENABLED
+        ),
+        CONF_BACKUP_MAX_AGE_DAYS: user_input.get(
+            CONF_BACKUP_MAX_AGE_DAYS, DEFAULT_BACKUP_MAX_AGE_DAYS
+        ),
+        CONF_BACKUP_OFFSITE_REQUIRED: user_input.get(
+            CONF_BACKUP_OFFSITE_REQUIRED, DEFAULT_BACKUP_OFFSITE_REQUIRED
+        ),
+        CONF_BACKUP_MIN_RETENTION_COPIES: user_input.get(
+            CONF_BACKUP_MIN_RETENTION_COPIES,
+            DEFAULT_BACKUP_MIN_RETENTION_COPIES,
+        ),
+        CONF_BACKUP_EMERGENCY_KIT_CONFIRMED: user_input.get(
+            CONF_BACKUP_EMERGENCY_KIT_CONFIRMED,
+            DEFAULT_BACKUP_EMERGENCY_KIT_CONFIRMED,
         ),
         CONF_SYSTEM_RESOURCES_ENABLED: user_input.get(
             CONF_SYSTEM_RESOURCES_ENABLED, DEFAULT_SYSTEM_RESOURCES_ENABLED
