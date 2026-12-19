@@ -21,7 +21,11 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator: HomeDoctorCoordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([ProblemiSensor(coordinator, entry)])
+    async_add_entities([
+        ProblemiSensor(coordinator, entry),
+        SetupSensor(coordinator, entry),
+        HealthSensor(coordinator, entry),
+    ])
 
 
 class ProblemiSensor(CoordinatorEntity[HomeDoctorCoordinator], SensorEntity):
@@ -63,4 +67,6 @@ class ProblemiSensor(CoordinatorEntity[HomeDoctorCoordinator], SensorEntity):
             "storico_punteggio": data.get("storico_punteggio", []),
             "risorse_sistema": data.get("risorse_sistema", {}),
             "backup": data.get("backup", {}),
+            "setup_checklist": data.get("setup_checklist", []),
+            "health_check": data.get("health_check", {}),
         }

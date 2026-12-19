@@ -41,7 +41,9 @@
           "backup_max_age_days": "Giorni massimi dall'ultimo backup (0 = controllo età disattivo)",
           "backup_offsite_required": "Richiedi una copia fuori dal sistema (es. Google Drive o NAS)",
           "backup_min_retention_copies": "Copie minime da conservare con la retention (0 = solo diagnostica)",
-          "backup_emergency_kit_confirmed": "Ho scaricato l'emergency kit e lo conservo fuori dal sistema"
+          "backup_emergency_kit_confirmed": "Ho scaricato l'emergency kit e lo conservo fuori dal sistema",
+          "setup_check_enabled": "Setup guidato (configurazioni incomplete delle integrazioni)",
+          "health_check_enabled": "Health check post-aggiornamento (entità critiche, dashboard, versioni card)"
         }
       }
     },
@@ -94,7 +96,9 @@
           "backup_max_age_days": "Giorni massimi dall'ultimo backup (0 = controllo età disattivo)",
           "backup_offsite_required": "Richiedi una copia fuori dal sistema (es. Google Drive o NAS)",
           "backup_min_retention_copies": "Copie minime da conservare con la retention (0 = solo diagnostica)",
-          "backup_emergency_kit_confirmed": "Ho scaricato l'emergency kit e lo conservo fuori dal sistema"
+          "backup_emergency_kit_confirmed": "Ho scaricato l'emergency kit e lo conservo fuori dal sistema",
+          "setup_check_enabled": "Setup guidato (configurazioni incomplete delle integrazioni)",
+          "health_check_enabled": "Health check post-aggiornamento (entità critiche, dashboard, versioni card)"
         }
       }
     }

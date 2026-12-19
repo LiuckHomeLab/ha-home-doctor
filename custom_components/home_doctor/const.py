@@ -30,6 +30,8 @@ CONF_BACKUP_MAX_AGE_DAYS = "backup_max_age_days"
 CONF_BACKUP_OFFSITE_REQUIRED = "backup_offsite_required"
 CONF_BACKUP_MIN_RETENTION_COPIES = "backup_min_retention_copies"
 CONF_BACKUP_EMERGENCY_KIT_CONFIRMED = "backup_emergency_kit_confirmed"
+CONF_SETUP_CHECK_ENABLED = "setup_check_enabled"
+CONF_HEALTH_CHECK_ENABLED = "health_check_enabled"
 # Soglie unavailable per dominio: chiave opzione -> dominio HA.
 DOMAIN_HOURS_OPTIONS = {
     "unavailable_hours_light": "light",
@@ -67,6 +69,8 @@ DEFAULT_BACKUP_MIN_RETENTION_COPIES = 0
 # HA non espone se l'emergency kit e' stato scaricato: lo conferma
 # l'utente nelle opzioni. Nessun default personale.
 DEFAULT_BACKUP_EMERGENCY_KIT_CONFIRMED = False
+DEFAULT_SETUP_CHECK_ENABLED = True
+DEFAULT_HEALTH_CHECK_ENABLED = True
 
 PANEL_URL_PATH = "home-doctor"
 PANEL_TITLE = "Home Doctor"
@@ -75,7 +79,7 @@ PANEL_ELEMENT = "home-doctor-panel"
 FRONTEND_URL = "/home_doctor"
 CARD_URL = "/home_doctor/home-doctor-card.js"
 PANEL_URL = "/home_doctor/home-doctor-panel.js"
-FRONTEND_VERSION = "0.8.0"
+FRONTEND_VERSION = "0.9.0"
 
 NOTIFY_TITLE = "🩺 Home Doctor"
 
@@ -95,6 +99,8 @@ TIPO_LABELS = {
     "marketplace_unused": "Installato ma non usato (Marketplace)",
     "system_resource": "Risorse di sistema",
     "backup": "Backup",
+    "setup_incompleto": "Configurazione incompleta (setup guidato)",
+    "health_check": "Health check post-aggiornamento",
 }
 
 

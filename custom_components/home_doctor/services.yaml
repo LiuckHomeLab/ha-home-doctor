@@ -42,3 +42,17 @@ disinstalla_marketplace:
       required: true
       selector:
         text:
+setup_checklist:
+  name: Checklist setup guidato
+  description: >
+    Riesegue il controllo e restituisce la checklist delle
+    configurazioni incomplete rilevabili (notify vuoti, allarme
+    offline spento, backup non attivo, scadenze tariffa e portate
+    mancanti).
+health_check:
+  name: Health check post-aggiornamento
+  description: >
+    Riesegue il controllo e restituisce l'esito dell'health check:
+    entità critiche unavailable, componenti non caricati,
+    riferimenti rotti nelle dashboard e versioni frontend/card
+    non allineate.

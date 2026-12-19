@@ -39,6 +39,10 @@ from .const import (
     CONF_SYSTEM_SUSTAIN_MINUTES,
     CONF_SYSTEM_TEMPERATURE_ENTITY,
     CONF_SYSTEM_TEMPERATURE_THRESHOLD,
+    CONF_HEALTH_CHECK_ENABLED,
+    CONF_SETUP_CHECK_ENABLED,
+    DEFAULT_HEALTH_CHECK_ENABLED,
+    DEFAULT_SETUP_CHECK_ENABLED,
     DEFAULT_BACKUP_EMERGENCY_KIT_CONFIRMED,
     DEFAULT_BACKUP_ENABLED,
     DEFAULT_BACKUP_MAX_AGE_DAYS,
@@ -211,6 +215,19 @@ def _schema(defaults: dict[str, Any]) -> vol.Schema:
                 ),
             ): selector.BooleanSelector(),
             vol.Required(
+                CONF_SETUP_CHECK_ENABLED,
+                default=defaults.get(
+                    CONF_SETUP_CHECK_ENABLED, DEFAULT_SETUP_CHECK_ENABLED
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_HEALTH_CHECK_ENABLED,
+                default=defaults.get(
+                    CONF_HEALTH_CHECK_ENABLED,
+                    DEFAULT_HEALTH_CHECK_ENABLED
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
                 CONF_SYSTEM_RESOURCES_ENABLED,
                 default=defaults.get(
                     CONF_SYSTEM_RESOURCES_ENABLED,
@@ -336,6 +353,12 @@ def _data(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_BACKUP_EMERGENCY_KIT_CONFIRMED: user_input.get(
             CONF_BACKUP_EMERGENCY_KIT_CONFIRMED,
             DEFAULT_BACKUP_EMERGENCY_KIT_CONFIRMED,
+        ),
+        CONF_SETUP_CHECK_ENABLED: user_input.get(
+            CONF_SETUP_CHECK_ENABLED, DEFAULT_SETUP_CHECK_ENABLED
+        ),
+        CONF_HEALTH_CHECK_ENABLED: user_input.get(
+            CONF_HEALTH_CHECK_ENABLED, DEFAULT_HEALTH_CHECK_ENABLED
         ),
         CONF_SYSTEM_RESOURCES_ENABLED: user_input.get(
             CONF_SYSTEM_RESOURCES_ENABLED, DEFAULT_SYSTEM_RESOURCES_ENABLED

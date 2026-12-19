@@ -7,6 +7,7 @@ import datetime
 import json
 import logging
 import os
+import re
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -35,6 +36,10 @@ from .checks import (
     detect_system_resources,
     detect_unused_integrations,
     filter_ignored,
+    health_check,
+    health_problems,
+    setup_checklist,
+    setup_problems,
     punteggio_salute,
     resolve_system_sensors,
     sort_problems,
@@ -525,6 +530,139 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception:  # noqa: BLE001
             _LOGGER.debug("Dashboard Lovelace non leggibili", exc_info=True)
         return testi
+
+    async def _collect_dashboards(self) -> list[dict[str, Any]] | None:
+        """Dashboard Lovelace leggibili [{nome, config}], None se ignote."""
+        try:
+            lovelace = self.hass.data.get("lovelace")
+            dashboards = getattr(lovelace, "dashboards", None)
+            if dashboards is None:
+                return None
+            voci: list[dict[str, Any]] = []
+            for chiave, dashboard in dashboards.items():
+                try:
+                    config = await dashboard.async_load(False)
+                except Exception:  # noqa: BLE001
+                    continue
+                if config:
+                    nome = (getattr(dashboard, "config", None) or {}).get(
+                        "title") or str(chiave)
+                    voci.append({"nome": nome, "config": config})
+            return voci
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Dashboard non leggibili", exc_info=True)
+            return None
+
+    # Chiavi config leggibili per il setup guidato: whitelist stretta,
+    # mai password/token/segreti nelle diagnostiche.
+    _SETUP_KEYS = {
+        "notify_service", "notify_targets", "notify_enabled",
+        "notify_start", "notify_finish", "notify_cold_alarm",
+        "notify_utility_alarm", "maintenance_reminder_notify",
+        "notify_group_enabled", "notify_group_services",
+        "offline_alarm_enabled", "energy_price_eur_kwh",
+        "entry_kind", "zones", "scadenza_tariffa_luce",
+        "scadenza_tariffa_gas",
+    }
+
+    def _collect_setup_entries(self) -> list[dict[str, Any]]:
+        """Config entry con sole chiavi note (data+options)."""
+        voci = []
+        for entry in self.hass.config_entries.async_entries():
+            config = {
+                k: v for k, v in {**entry.data, **entry.options}.items()
+                if k in self._SETUP_KEYS
+            }
+            if "zones" in config and isinstance(config["zones"], list):
+                config["zones"] = [
+                    {k: z.get(k) for k in ("name", "nome", "flow_lpm")}
+                    for z in config["zones"] if isinstance(z, dict)
+                ]
+            voci.append({
+                "domain": entry.domain, "title": entry.title,
+                "entry_id": entry.entry_id,
+                "state": getattr(entry.state, "name", str(entry.state)),
+                "source": entry.source,
+                "disabled": entry.disabled_by is not None,
+                "config": config,
+            })
+        return voci
+
+    def _scan_frontend_versions_sync(
+        self, resource_urls: list[str]
+    ) -> list[dict[str, Any]]:
+        """Versioni manifest/const/JS/resource delle custom integration.
+
+        Legge solo custom_components/*/manifest.json, const.py
+        (VERSION/FRONTEND_VERSION) e la prima riga dei JS frontend.
+        """
+        voci = []
+        base = self.hass.config.path("custom_components")
+        try:
+            domini = sorted(os.listdir(base))
+        except OSError:
+            return voci
+        for domain in domini:
+            cartella = os.path.join(base, domain)
+            manifest_path = os.path.join(cartella, "manifest.json")
+            if not os.path.isfile(manifest_path):
+                continue
+            voce: dict[str, Any] = {"domain": domain}
+            try:
+                with open(manifest_path, encoding="utf-8") as fh:
+                    manifest = json.load(fh)
+                voce["nome"] = manifest.get("name") or domain
+                voce["manifest"] = manifest.get("version")
+            except (OSError, ValueError):
+                continue
+            const_path = os.path.join(cartella, "const.py")
+            if os.path.isfile(const_path):
+                try:
+                    testo = open(const_path, encoding="utf-8").read()
+                    m = re.search(
+                        r'^(?:FRONTEND_VERSION|VERSION)\s*=\s*'
+                        r'["\']([0-9][^"\']*)["\']', testo, re.M)
+                    if m:
+                        voce["const_version"] = m.group(1)
+                except OSError:
+                    pass
+            frontend_dir = os.path.join(cartella, "frontend")
+            if os.path.isdir(frontend_dir):
+                for nome_file in sorted(os.listdir(frontend_dir)):
+                    if not nome_file.endswith(".js"):
+                        continue
+                    try:
+                        prima = open(os.path.join(
+                            frontend_dir, nome_file),
+                            encoding="utf-8").readline()
+                    except OSError:
+                        continue
+                    m = re.search(r"\bv(\d+\.\d+\.\d+)\b", prima)
+                    if m:
+                        voce.setdefault("js_version", m.group(1))
+                    for url in resource_urls:
+                        if nome_file in url:
+                            m = re.search(r"[?&]v=([0-9][^&]*)", url)
+                            if m:
+                                voce["resource_version"] = m.group(1)
+            if len(voce) > 2:
+                voci.append(voce)
+        return voci
+
+    async def _collect_frontend_versions(self) -> list[dict[str, Any]]:
+        urls: list[str] = []
+        try:
+            lovelace = self.hass.data.get("lovelace")
+            resources = getattr(lovelace, "resources", None)
+            if resources is not None:
+                await resources.async_load()
+                urls = [str(r.get("url") or "")
+                        for r in resources.async_items()]
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Resource Lovelace non leggibili",
+                          exc_info=True)
+        return await self.hass.async_add_executor_job(
+            self._scan_frontend_versions_sync, urls)
 
     def _recorder_uses_mariadb(self) -> bool | None:
         """True/False se il recorder usa MariaDB/MySQL, None se ignoto."""
@@ -1017,6 +1155,41 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "limiti": "Controllo backup non riuscito in questa scansione.",
                 }
 
+        # Setup guidato + health check post-aggiornamento (solo a HA
+        # avviato: allo startup entry/dashboard sono incomplete).
+        setup_voci: list[dict[str, Any]] = []
+        health_esito: dict[str, Any] = {
+            "ok": True, "problemi": 0, "sezioni": {},
+            "limiti": ["Controllo non eseguito in questa scansione."]}
+        if ha_avviato and self._option(
+            CONF_SETUP_CHECK_ENABLED, DEFAULT_SETUP_CHECK_ENABLED
+        ):
+            try:
+                setup_voci = setup_checklist(
+                    self._collect_setup_entries(), now,
+                    backup=(backup_info if backup_info.get(
+                        "controllo_attivo") else None),
+                    backup_controllo_attivo=bool(self._option(
+                        CONF_BACKUP_ENABLED, DEFAULT_BACKUP_ENABLED)),
+                )
+                problems += setup_problems(setup_voci)
+            except Exception:  # noqa: BLE001 - controllo opzionale
+                _LOGGER.debug("Setup guidato fallito", exc_info=True)
+        if ha_avviato and self._option(
+            CONF_HEALTH_CHECK_ENABLED, DEFAULT_HEALTH_CHECK_ENABLED
+        ):
+            try:
+                health_esito = health_check(
+                    states, config_entries,
+                    known_entities=self._known_entities(states),
+                    dashboards=await self._collect_dashboards(),
+                    frontend=await self._collect_frontend_versions(),
+                    excluded_entities=excluded,
+                )
+                problems += health_problems(health_esito)
+            except Exception:  # noqa: BLE001 - controllo opzionale
+                _LOGGER.debug("Health check fallito", exc_info=True)
+
         problems = sort_problems(problems)
         problems, ignorati, self._ignored = filter_ignored(
             problems, self._ignored, now
@@ -1081,5 +1254,7 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "storico_punteggio": self._score_history,
             "risorse_sistema": risorse_sistema,
             "backup": backup_info,
+            "setup_checklist": setup_voci,
+            "health_check": health_esito,
             "baseline_problemi": sorted(self._baseline),
         }

@@ -24,6 +24,7 @@ async def async_setup_entry(
             ControlloOraButton(coordinator, entry),
             NotificaProvaButton(coordinator, entry),
             ReportProvaButton(coordinator, entry),
+            HealthCheckButton(coordinator, entry),
         ]
     )
 

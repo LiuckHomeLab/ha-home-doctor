@@ -278,6 +278,39 @@ def main():
     assert rotti_notify[0]["entity_id"] == "automation.notify_rotta"
     assert "notify.telefono_mancante" in rotti_notify[0]["dettaglio"]
 
+    # Casi reali 19/12/2026: pattern regex in selectattr match e tipo
+    # di device trigger non sono riferimenti rotti; l'entita' vera del
+    # trigger sta in target.entity_id e va comunque verificata.
+    automazioni_pattern = [
+        {"entity_id": "automation.allarme_guasti", "nome": "Guasti",
+         "automation_id": "777",
+         "config": {"actions": [{"action": "notify.famiglia", "data": {
+             "message": ("{{ states.binary_sensor | selectattr("
+                         "'entity_id','match',"
+                         "'binary_sensor.allarme_.*') | list }}")}}]}},
+        {"entity_id": "automation.citofono", "nome": "Citofono",
+         "automation_id": "888",
+         "config": {"triggers": [{
+             "id": "event.citofono_posto_esterno",
+             "trigger": "event.received",
+             "target": {"entity_id": "event.citofono_posto_esterno"},
+             "options": {"event_type": ["ring"]}}]}},
+        {"entity_id": "automation.citofono_rotto", "nome": "Citofono rotto",
+         "automation_id": "999",
+         "config": {"triggers": [{
+             "trigger": "event.received",
+             "target": {"entity_id": "event.citofono_mancante"}}]}},
+    ]
+    rotti_pattern = checks.detect_broken_references(
+        automazioni_pattern,
+        {"automation.allarme_guasti", "automation.citofono",
+         "automation.citofono_rotto", "event.citofono_posto_esterno"},
+    )
+    assert len(rotti_pattern) == 1
+    assert rotti_pattern[0]["entity_id"] == "automation.citofono_rotto"
+    assert "event.citofono_mancante" in rotti_pattern[0]["dettaglio"]
+    assert "event.received" not in rotti_pattern[0]["dettaglio"]
+
     # --- integrazioni in errore ---
     errori = checks.detect_integration_errors([
         {"domain": "tuya", "title": "Tuya", "entry_id": "a",
@@ -828,6 +861,94 @@ def main():
         "copies": None, "days": 14}
     assert checks.estrai_retention({"agents": {}}) is None
     assert checks.estrai_retention(None) is None
+
+
+    # --- setup guidato ---
+    entries_setup = [
+        {"domain": "appliance_monitor", "title": "Lavatrice",
+         "entry_id": "a1", "config": {
+             "entry_kind": "appliance", "notify_finish": True,
+             "notify_service": "", "offline_alarm_enabled": False}},
+        {"domain": "appliance_monitor", "title": "Casa",
+         "entry_id": "a2", "config": {"entry_kind": "home"}},
+        {"domain": "giardino", "title": "Giardino", "entry_id": "g1",
+         "config": {"notify_service": "notify.casa", "zones": [
+             {"name": "Prato", "flow_lpm": None},
+             {"name": "Orto", "flow_lpm": 12}]}},
+        {"domain": "indici_energia", "title": "Indici", "entry_id": "i1",
+         "config": {"notify_service": "notify.casa",
+                    "scadenza_tariffa_luce": "2020-01-01"}},
+        {"domain": "fracarro_defender", "title": "Allarme",
+         "entry_id": "f1", "disabled": True,
+         "config": {"notify_service": ""}},
+        {"domain": "caleffi_code", "title": "Caleffi", "entry_id": "c1",
+         "config": {"notify_service": "notify.casa"}},
+    ]
+    voci = checks.setup_checklist(
+        entries_setup, NOW,
+        backup={"disponibile": True, "automatico_configurato": False,
+                "posizioni_note": ["backup.local"],
+                "ultima_copia_altra_posizione": None})
+    per_key = {v["key"]: v for v in voci}
+    assert per_key["setup:notify:a1"]["stato"] == "da_configurare"
+    assert per_key["setup:offline:a1"]["stato"] == "da_configurare"
+    assert "setup:offline:a2" not in per_key  # voce Casa esclusa
+    assert per_key["setup:portata:g1:Prato"]["stato"] == "da_configurare"
+    assert per_key["setup:portata:g1:Orto"]["stato"] == "ok"
+    assert per_key["setup:scadenza_tariffa_luce:i1"]["gravita"] == "media"
+    assert per_key["setup:scadenza_tariffa_gas:i1"]["stato"] ==         "da_configurare"
+    assert "setup:notify:f1" not in per_key  # entry disabilitata
+    assert per_key["setup:notify:c1"]["stato"] == "ok"
+    assert per_key["setup:backup:automatico"]["gravita"] == "alta"
+    assert per_key["setup:backup:fuori_sistema"]["stato"] == \
+        "da_configurare"
+    probs_setup = checks.setup_problems(voci)
+    # aggregati per integrazione, solo alta/media (portata/prezzo no)
+    assert {p["key"] for p in probs_setup} == {
+        "setup_incompleto:Appliance Monitor",
+        "setup_incompleto:Indici Energia",
+        "setup_incompleto:Home Doctor"}
+    # controllo backup spento dichiarato, nessun dato inventato
+    voci2 = checks.setup_checklist([], NOW, backup_controllo_attivo=False)
+    assert [v["key"] for v in voci2] == ["setup:backup:controllo_spento"]
+
+    # --- health check ---
+    esito = checks.health_check(
+        [state("alarm_control_panel.casa", "unavailable"),
+         state("light.ok", "unavailable"),
+         state("lock.porta", "unavailable", {"restored": True}),
+         state("sensor.x", "1")],
+        [{"domain": "mqtt", "title": "MQTT", "state": "setup_retry"},
+         {"domain": "ignore_me", "title": "X", "state": "not_loaded",
+          "source": "ignore"},
+         {"domain": "ok_int", "title": "OK", "state": "loaded"}],
+        known_entities={"sensor.x", "alarm_control_panel.casa"},
+        dashboards=[{"nome": "Home", "config": {"views": [
+            {"cards": [{"entity": "sensor.mancante"},
+                       {"entity": "sensor.x"}]}]}}],
+        frontend=[
+            {"domain": "jarvis_cards", "nome": "Jarvis Cards",
+             "manifest": "0.3.32", "const_version": "0.3.31"},
+            {"domain": "giardino", "nome": "Giardino",
+             "manifest": "0.1.8", "const_version": "0.1.8"}])
+    sez = esito["sezioni"]
+    assert [c["entity_id"] for c in
+            sez["entita_critiche_unavailable"]] == [
+                "alarm_control_panel.casa"]
+    assert [c["domain"] for c in sez["componenti_non_caricati"]] == ["mqtt"]
+    assert sez["riferimenti_dashboard_rotti"] == [
+        {"dashboard": "Home", "entita": ["sensor.mancante"]}]
+    assert [v["allineate"] for v in sez["versioni_frontend"]] == \
+        [False, True]
+    assert esito["ok"] is False and esito["problemi"] == 4
+    probs_health = checks.health_problems(esito)
+    assert {p["key"] for p in probs_health} == {
+        "health:critiche_unavailable", "health:dashboard_rotte",
+        "health:versioni:jarvis_cards"}
+    # tutto a posto / non leggibile dichiarato
+    esito_ok = checks.health_check([], [], dashboards=None,
+                                   frontend=None)
+    assert esito_ok["ok"] is True and len(esito_ok["limiti"]) == 2
 
     print(f"OK: {len(problems)} problemi rilevati come atteso")
     for p in problems:

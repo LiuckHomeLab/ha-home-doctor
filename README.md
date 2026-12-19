@@ -27,6 +27,8 @@ quando compare un problema nuovo.
 | Aggiornamenti in attesa | Aggiornamenti disponibili da oltre N giorni (predefinito 14, 0 = disattivo) |
 | Batterie in calo rapido | Batterie sopra soglia ma in calo tale da esaurirsi entro circa un mese |
 | Backup | Nessun backup, ultimo backup più vecchio della soglia (predefinito 3 giorni), nessuna copia fuori dal sistema (es. Google Drive o NAS) o copia esterna non aggiornata, backup automatico non configurato o fallito, retention sotto il minimo configurato (se rilevabile) e promemoria emergency kit per i backup cifrati |
+| Setup guidato | Checklist delle configurazioni incomplete rilevabili dalle config entry delle integrazioni (disattivabile): servizio/destinatari notify vuoti, allarme sensore offline Appliance Monitor spento, backup automatico non attivo o senza copia fuori dal sistema, scadenza tariffa Indici Energia mancante o passata, portata zone Giardino mancante, prezzo €/kWh mancante. Solo chiavi note in whitelist: nessun segreto letto, nessuna voce inventata. Le voci lievi restano nella checklist; quelle medie/alte diventano un problema aggregato per integrazione |
+| Health check post-aggiornamento | Entità critiche `unavailable` ora (allarme, serrature, clima, telecamere, automazioni), componenti/config entry non caricati, riferimenti a entità inesistenti nelle dashboard Lovelace leggibili e versioni frontend non allineate (manifest vs costante VERSION/FRONTEND_VERSION vs commento versione JS vs `?v=` della risorsa Lovelace). Ciò che non è leggibile è dichiarato nei limiti |
 | Risorse di sistema | CPU/RAM sopra soglia in modo sostenuto (predefinito 90% per 10 minuti), disco pieno (85% media, 95% alta), temperatura CPU alta (predefinito 80 °C). Sensori auto-rilevati dall'integrazione integrata System Monitor o configurabili; disattivabile in configurazione |
 
 Ogni problema ha gravità (alta/media/bassa), dettaglio e da quando è
@@ -59,6 +61,11 @@ la rimozione è sempre una scelta esplicita dal pannello (vedi sotto).
 | `button.home_doctor_controllo_ora` | Esegue subito un controllo |
 | `button.home_doctor_notifica_prova` | Invia il riepilogo ai destinatari configurati |
 | `button.home_doctor_report_prova` | Invia subito il report settimanale |
+| `sensor.home_doctor_setup_da_completare` | Voci setup da configurare; attributo `checklist` completo (stato ok/da configurare/non verificabile, azione suggerita) |
+| `sensor.home_doctor_health_check` | Problemi health check; attributi `ok`, `sezioni`, `limiti` |
+| `binary_sensor.home_doctor_setup_incompleto` | On se restano voci setup medie/alte |
+| `binary_sensor.home_doctor_health_check_problemi` | On se l'health check trova problemi |
+| `button.home_doctor_health_check_ora` | Riesegue subito setup guidato + health check |
 
 Attributi aggiuntivi del sensore: `problemi_ignorati` (problemi
 posticipati/ignorati dal pannello), `storico_punteggio` (punteggio
@@ -70,7 +77,7 @@ Servizi: `home_doctor.ignora_problema` (`chiave`, `giorni`; 0 = per
 sempre), `home_doctor.ripristina_problema` (`chiave`) e
 `home_doctor.disinstalla_marketplace` (`chiave`, solo amministratori:
 disinstalla dal Marketplace il pacchetto di un problema "Installato
-ma non usato" ancora presente), usati dai pulsanti del pannello.
+ma non usato" ancora presente), usati dai pulsanti del pannello. Servizi con risposta: `home_doctor.setup_checklist` e `home_doctor.health_check` rieseguono il controllo e restituiscono checklist/esito. La diagnostica dell'integrazione (Scarica diagnostica) include checklist setup, health check e backup, senza segreti.
 
 ## Pannello nella barra laterale
 
@@ -277,3 +284,5 @@ brief spikes are ignored), disk at 85% (medium) and 95% (high),
 CPU temperature at 80 °C. The check can be disabled; with no
 system sensors present it stays silent and the panel only shows an
 informational note.
+
+**Guided setup & post-update health check (v0.9.0):** a checklist of incomplete configuration detectable from config entries (empty notify service/targets, Appliance Monitor offline alarm off, automatic backup inactive or no off-system copy, missing/expired Indici Energia tariff expiry, missing Giardino zone flow rate), exposed as `sensor.home_doctor_setup_da_completare` with the full checklist in attributes, plus a post-update health check (critical entities unavailable now, components not loaded, broken dashboard entity references, misaligned frontend/card versions across manifest, version constant, JS header and Lovelace resource `?v=`) as `sensor.home_doctor_health_check`. Response services `home_doctor.setup_checklist` / `home_doctor.health_check` and config-entry diagnostics included; unreadable data is declared as a limit, never invented. Also includes the v0.8.1 broken-reference false-positive fixes.

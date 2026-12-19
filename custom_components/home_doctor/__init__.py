@@ -7,7 +7,8 @@ import os
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import (HomeAssistant, ServiceCall,
+                                ServiceResponse, SupportsResponse)
 from homeassistant.helpers import config_validation as cv
 
 from .const import (
@@ -111,6 +112,32 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.services.async_register(
         DOMAIN, "disinstalla_marketplace", _disinstalla
     )
+
+    async def _setup_checklist(call: ServiceCall) -> ServiceResponse:
+        coordinator = _coordinator(hass)
+        if coordinator is None:
+            return {"checklist": []}
+        await coordinator.async_refresh()
+        voci = (coordinator.data or {}).get("setup_checklist", [])
+        return {"checklist": voci,
+                "da_configurare": sum(
+                    1 for v in voci
+                    if v.get("stato") == "da_configurare")}
+
+    async def _health_check(call: ServiceCall) -> ServiceResponse:
+        coordinator = _coordinator(hass)
+        if coordinator is None:
+            return {"ok": True, "problemi": 0, "sezioni": {},
+                    "limiti": ["Home Doctor non configurato."]}
+        await coordinator.async_refresh()
+        return (coordinator.data or {}).get("health_check", {})
+
+    hass.services.async_register(
+        DOMAIN, "setup_checklist", _setup_checklist,
+        supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(
+        DOMAIN, "health_check", _health_check,
+        supports_response=SupportsResponse.ONLY)
     return True
 
 

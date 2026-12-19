@@ -423,9 +423,13 @@ def sort_problems(problems: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # Riferimenti rotti nelle automazioni
 # ---------------------------------------------------------------------------
 
-_ENTITY_RE = re.compile(
-    r"(?<![\w.])([a-z][a-z0-9_]*\.[a-z0-9_]+)(?!\.[a-z0-9_])"
-)
+_ENTITY_RE = re.compile(r"(?<![\w.])([a-z][a-z0-9_]*\.[a-z0-9_]+)")
+# Subito dopo il match: un altro segmento (accesso ad attributo) o
+# ".*"/"*" (pattern regex, es. selectattr match 'binary_sensor.x_.*')
+# significa che non e' un riferimento a un'entita' precisa. Il controllo
+# va fatto sul testo dopo il match greedy: un lookahead nella regex
+# farebbe solo accorciare il match (binary_sensor.x_ -> binary_sensor.x).
+_ENTITY_SUFFIX_RE = re.compile(r"(?:\.[a-z0-9_*]|\*)")
 _ENTITY_FULL_RE = re.compile(r"[a-z][a-z0-9_]*\.[a-z0-9_]+")
 _PLACEHOLDER_RE = re.compile(
     r"(TUO_|YOUR_|PLACEHOLDER|XXX|TODO|CHANGE_?ME)", re.IGNORECASE
@@ -529,16 +533,23 @@ def extract_references(config: Any) -> tuple[set[str], set[str]]:
             for item in node:
                 visita(item, chiave)
         elif isinstance(node, str):
-            if chiave in ("service", "action", "description", "alias"):
-                # Nome di servizio o prosa (es. "notify.gruppo_famiglia" in
-                # descrizione): non e' un riferimento a un'entita'.
+            if chiave in (
+                "service", "action", "description", "alias",
+                "trigger", "platform", "condition",
+            ):
+                # Nome di servizio, tipo di trigger/condizione (es. il
+                # device trigger "event.received", l'entita' vera sta in
+                # target.entity_id) o prosa: non e' un riferimento.
                 return
             valore = node.strip()
             if chiave == "entity_id" and _riferimento_entita_valido(
                 valore, radici_escluse
             ):
                 entities.add(valore)
-            for match in _ENTITY_RE.findall(node):
+            for trovato in _ENTITY_RE.finditer(node):
+                if _ENTITY_SUFFIX_RE.match(node, trovato.end()):
+                    continue
+                match = trovato.group(1)
                 if match.startswith("notify."):
                     # notify.* in una stringa e' un servizio/gruppo
                     # legacy (es. notify.gruppo_famiglia), non un'entita':
@@ -1928,3 +1939,394 @@ def estrai_retention(config: Any) -> dict[str, Any] | None:
         if copies is not None or days is not None:
             return {"copies": copies, "days": days}
     return None
+
+
+# ---------------------------------------------------------------------------
+# Setup guidato: configurazioni incomplete rilevabili
+# ---------------------------------------------------------------------------
+# Input: config entry ridotte a chiavi note (whitelist lato coordinator,
+# mai segreti): [{domain,title,entry_id,disabled,state,config:{...}}].
+# Output: voci checklist con stato ok/da_configurare/non_verificabile.
+# Solo fatti leggibili da config entry: se una chiave non esiste nella
+# config dell'integrazione non si inventa nulla.
+
+TIPO_SETUP = "setup_incompleto"
+TIPO_HEALTH = "health_check"
+
+_NOMI_INTEGRAZIONI = {
+    "appliance_monitor": "Appliance Monitor",
+    "caleffi_code": "Caleffi CODE",
+    "fracarro_defender": "Fracarro Defender",
+    "giardino": "Giardino",
+    "indici_energia": "Indici Energia",
+    "jarvis_api": "Jarvis API",
+    "jarvis_cards": "Jarvis Cards",
+    "home_doctor": "Home Doctor",
+    "serit_rifiuti": "Serit Rifiuti",
+    "water_monitor": "Water Monitor",
+}
+
+
+def _voce_setup(key, categoria, titolo, dettaglio, stato, gravita,
+                integrazione, azione):
+    return {
+        "key": key, "categoria": categoria, "titolo": titolo,
+        "dettaglio": dettaglio, "stato": stato, "gravita": gravita,
+        "integrazione": integrazione, "azione": azione,
+    }
+
+
+def _vuoto(valore: Any) -> bool:
+    return valore is None or (isinstance(valore, (str, list, tuple, dict))
+                              and not valore) or (
+        isinstance(valore, str) and not valore.strip())
+
+
+def setup_checklist(
+    entries: list[dict[str, Any]],
+    now: datetime.datetime,
+    *,
+    backup: dict[str, Any] | None = None,
+    backup_controllo_attivo: bool = True,
+) -> list[dict[str, Any]]:
+    """Checklist configurazioni incomplete delle integrazioni note.
+
+    Regole generiche (notify_service vuoto, notify_targets vuoti con
+    notifiche attive) valgono per qualunque dominio che esponga quelle
+    chiavi; regole specifiche solo dove la chiave e' nota e leggibile.
+    """
+    voci: list[dict[str, Any]] = []
+    for entry in entries:
+        if entry.get("disabled"):
+            continue
+        domain = str(entry.get("domain") or "")
+        cfg = entry.get("config") or {}
+        nome_int = _NOMI_INTEGRAZIONI.get(domain, entry.get("title") or domain)
+        titolo_entry = entry.get("title") or nome_int
+        eid = str(entry.get("entry_id") or domain)
+        azione_cfg = (f"Impostazioni → Dispositivi e servizi → "
+                      f"{nome_int} → Configura")
+
+        # --- notify generico ---
+        if "notify_service" in cfg:
+            # Appliance: conta solo se qualche notifica e' attiva.
+            attiva = True
+            if domain == "appliance_monitor":
+                attiva = any(cfg.get(k) for k in (
+                    "notify_start", "notify_finish", "notify_enabled",
+                    "notify_cold_alarm", "notify_utility_alarm",
+                    "maintenance_reminder_notify"))
+            if attiva:
+                ok = not _vuoto(cfg.get("notify_service"))
+                voci.append(_voce_setup(
+                    f"setup:notify:{eid}", "notifiche",
+                    f"{titolo_entry}: destinatario notifiche",
+                    "Servizio notify configurato." if ok else
+                    "Nessun servizio notify configurato: le notifiche "
+                    "di questa integrazione non partono.",
+                    "ok" if ok else "da_configurare",
+                    GRAVITA_MEDIA, nome_int, azione_cfg))
+        if cfg.get("notify_enabled") and "notify_targets" in cfg:
+            ok = not _vuoto(cfg.get("notify_targets"))
+            voci.append(_voce_setup(
+                f"setup:notify_targets:{eid}", "notifiche",
+                f"{titolo_entry}: destinatari notifiche",
+                "Destinatari configurati." if ok else
+                "Notifiche attive ma nessun destinatario scelto.",
+                "ok" if ok else "da_configurare",
+                GRAVITA_MEDIA, nome_int, azione_cfg))
+        if domain == "jarvis_api" and cfg.get("notify_group_enabled"):
+            ok = not _vuoto(cfg.get("notify_group_services"))
+            voci.append(_voce_setup(
+                f"setup:notify_group:{eid}", "notifiche",
+                "Jarvis API: gruppo notifiche",
+                "Gruppo con servizi configurati." if ok else
+                "Gruppo notify attivo ma senza servizi: "
+                "notify.<gruppo> non recapita a nessuno.",
+                "ok" if ok else "da_configurare",
+                GRAVITA_MEDIA, nome_int, azione_cfg))
+
+        # --- Appliance Monitor ---
+        if domain == "appliance_monitor" and \
+                cfg.get("entry_kind") in (None, "appliance"):
+            ok = bool(cfg.get("offline_alarm_enabled"))
+            voci.append(_voce_setup(
+                f"setup:offline:{eid}", "sensori",
+                f"{titolo_entry}: allarme sensore offline",
+                "Allarme offline attivo." if ok else
+                "Allarme sensore offline spento: se il sensore di "
+                "potenza/stato sparisce nessuno avvisa.",
+                "ok" if ok else "da_configurare",
+                GRAVITA_MEDIA, nome_int, azione_cfg))
+            if _vuoto(cfg.get("energy_price_eur_kwh")):
+                voci.append(_voce_setup(
+                    f"setup:prezzo_kwh:{eid}", "tariffe",
+                    f"{titolo_entry}: prezzo energia",
+                    "Prezzo €/kWh non impostato: il costo del ciclo "
+                    "non viene calcolato (facoltativo).",
+                    "da_configurare", GRAVITA_BASSA, nome_int, azione_cfg))
+
+        # --- Giardino: portata zone ---
+        if domain == "giardino":
+            for zona in cfg.get("zones") or []:
+                if not isinstance(zona, dict):
+                    continue
+                nome_zona = zona.get("name") or zona.get("nome") or "Zona"
+                portata = zona.get("flow_lpm")
+                ok = isinstance(portata, (int, float)) and portata > 0
+                voci.append(_voce_setup(
+                    f"setup:portata:{eid}:{nome_zona}", "irrigazione",
+                    f"Giardino — {nome_zona}: portata",
+                    f"Portata {portata} l/min." if ok else
+                    "Portata (l/min) non impostata: i litri erogati "
+                    "non sono calcolabili per questa zona.",
+                    "ok" if ok else "da_configurare",
+                    GRAVITA_BASSA, nome_int,
+                    "Plancia Giardino → configurazione zona"))
+
+        # --- Indici Energia: scadenze tariffa ---
+        if domain == "indici_energia":
+            for chiave, etichetta in (
+                    ("scadenza_tariffa_luce", "luce"),
+                    ("scadenza_tariffa_gas", "gas")):
+                valore = cfg.get(chiave)
+                if _vuoto(valore):
+                    voci.append(_voce_setup(
+                        f"setup:{chiave}:{eid}", "tariffe",
+                        f"Indici Energia: scadenza tariffa {etichetta}",
+                        "Data di scadenza non impostata: nessun "
+                        "promemoria prima del rinnovo.",
+                        "da_configurare", GRAVITA_BASSA, nome_int,
+                        azione_cfg))
+                else:
+                    scadenza = _parse_dt(valore)
+                    scaduta = bool(scadenza and scadenza < now)
+                    voci.append(_voce_setup(
+                        f"setup:{chiave}:{eid}", "tariffe",
+                        f"Indici Energia: scadenza tariffa {etichetta}",
+                        (f"Scaduta il {str(valore)[:10]}: aggiorna la "
+                         "data della nuova offerta." if scaduta else
+                         f"Scade il {str(valore)[:10]}."),
+                        "da_configurare" if scaduta else "ok",
+                        GRAVITA_MEDIA if scaduta else GRAVITA_BASSA,
+                        nome_int, azione_cfg))
+
+    # --- Backup (dalla diagnostica gia' raccolta) ---
+    if not backup_controllo_attivo:
+        voci.append(_voce_setup(
+            "setup:backup:controllo_spento", "backup",
+            "Backup: controllo Home Doctor",
+            "Il controllo backup di Home Doctor e' disattivato "
+            "nelle opzioni.",
+            "da_configurare", GRAVITA_MEDIA, "Home Doctor",
+            "Impostazioni → Dispositivi e servizi → Home Doctor → "
+            "Configura"))
+    elif backup is not None:
+        if not backup.get("disponibile"):
+            voci.append(_voce_setup(
+                "setup:backup:non_verificabile", "backup",
+                "Backup: stato",
+                "Stato backup non leggibile in questa scansione.",
+                "non_verificabile", GRAVITA_BASSA, "Home Doctor",
+                "Impostazioni → Sistema → Backup"))
+        else:
+            automatico = backup.get("automatico_configurato")
+            if automatico is False:
+                voci.append(_voce_setup(
+                    "setup:backup:automatico", "backup",
+                    "Backup: automatico",
+                    "Backup automatico non configurato/attivo.",
+                    "da_configurare", GRAVITA_ALTA, "Home Doctor",
+                    "Impostazioni → Sistema → Backup"))
+            elif automatico is True:
+                voci.append(_voce_setup(
+                    "setup:backup:automatico", "backup",
+                    "Backup: automatico", "Backup automatico attivo.",
+                    "ok", GRAVITA_BASSA, "Home Doctor",
+                    "Impostazioni → Sistema → Backup"))
+            posizioni = backup.get("posizioni_note") or []
+            fuori = backup.get("ultima_copia_altra_posizione")
+            if posizioni and not fuori:
+                voci.append(_voce_setup(
+                    "setup:backup:fuori_sistema", "backup",
+                    "Backup: copia fuori dal sistema",
+                    "Nessuna copia fuori dal sistema (es. Google "
+                    "Drive/NAS) rilevata: attiva la posizione nelle "
+                    "impostazioni backup.",
+                    "da_configurare", GRAVITA_MEDIA, "Home Doctor",
+                    "Impostazioni → Sistema → Backup"))
+            elif fuori:
+                voci.append(_voce_setup(
+                    "setup:backup:fuori_sistema", "backup",
+                    "Backup: copia fuori dal sistema",
+                    "Copia fuori dal sistema presente.",
+                    "ok", GRAVITA_BASSA, "Home Doctor",
+                    "Impostazioni → Sistema → Backup"))
+    ordine = {"da_configurare": 0, "non_verificabile": 1, "ok": 2}
+    voci.sort(key=lambda v: (ordine.get(v["stato"], 3),
+                             _GRAVITA_ORDER.get(v["gravita"], 3),
+                             v["titolo"]))
+    return voci
+
+
+def setup_problems(voci: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Problemi aggregati per integrazione dalle voci da configurare.
+
+    Solo gravita' alta/media: le voci lievi restano nella checklist
+    senza rumore in problemi/notifiche.
+    """
+    gruppi: dict[str, list[dict[str, Any]]] = {}
+    for voce in voci:
+        if voce["stato"] == "da_configurare" and \
+                voce["gravita"] in (GRAVITA_ALTA, GRAVITA_MEDIA):
+            gruppi.setdefault(voce["integrazione"], []).append(voce)
+    problems = []
+    for integrazione, gruppo in sorted(gruppi.items()):
+        gravita = (GRAVITA_ALTA if any(
+            v["gravita"] == GRAVITA_ALTA for v in gruppo)
+            else GRAVITA_MEDIA)
+        titoli = "; ".join(v["titolo"] for v in gruppo[:4])
+        if len(gruppo) > 4:
+            titoli += f"; e altre {len(gruppo) - 4}"
+        problems.append(_problema(
+            key=f"setup_incompleto:{integrazione}",
+            tipo=TIPO_SETUP,
+            entity_id="config_entry.setup",
+            nome=f"{integrazione}: configurazione incompleta",
+            dettaglio=f"{len(gruppo)} voci da configurare: {titoli}. "
+                      "Dettaglio nella checklist setup di Home Doctor.",
+            gravita=gravita, entita=[]))
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# Health check post-aggiornamento
+# ---------------------------------------------------------------------------
+
+_DOMINI_CRITICI = {"alarm_control_panel", "lock", "cover", "climate",
+                   "camera", "automation"}
+
+
+def health_check(
+    states: list[dict[str, Any]],
+    entries: list[dict[str, Any]],
+    *,
+    known_entities: set[str] | None = None,
+    dashboards: list[dict[str, Any]] | None = None,
+    frontend: list[dict[str, Any]] | None = None,
+    excluded_entities: set[str] | None = None,
+) -> dict[str, Any]:
+    """Verifica post-aggiornamento: sezioni con esito e dettaglio.
+
+    dashboards: [{nome, config}] leggibili; frontend: [{domain, nome,
+    manifest, const_version, resource_version, js_version}] rilevati
+    dai file/resource. Cio' che non e' leggibile e' dichiarato in
+    "limiti", mai inventato.
+    """
+    excluded = excluded_entities or set()
+    critiche = [
+        {"entity_id": s["entity_id"], "nome": _nome(s)}
+        for s in states
+        if s.get("state") == "unavailable"
+        and s["entity_id"].split(".", 1)[0] in _DOMINI_CRITICI
+        and s["entity_id"] not in excluded
+        and not s.get("attributes", {}).get("restored")
+    ]
+    non_caricate = [
+        {"domain": e.get("domain"), "titolo": e.get("title"),
+         "stato": str(e.get("state") or "").split(".")[-1].lower()}
+        for e in entries
+        if not e.get("disabled")
+        and e.get("source") != "ignore"
+        and str(e.get("state") or "").split(".")[-1].lower()
+        not in ("loaded", "")
+    ]
+    rotte_dashboard: list[dict[str, Any]] = []
+    limiti: list[str] = []
+    if dashboards is None:
+        limiti.append("Dashboard non leggibili in questa scansione.")
+    else:
+        known = known_entities or {s["entity_id"] for s in states}
+        for dash in dashboards:
+            citate, _notify = extract_references(dash.get("config") or {})
+            rotte = sorted(e for e in citate
+                           if e not in known and e not in excluded)
+            if rotte:
+                rotte_dashboard.append({
+                    "dashboard": dash.get("nome") or "Dashboard",
+                    "entita": rotte})
+        if not dashboards:
+            limiti.append("Nessuna dashboard leggibile via Lovelace.")
+    versioni: list[dict[str, Any]] = []
+    if frontend is None:
+        limiti.append("Versioni frontend non rilevabili.")
+    else:
+        for voce in frontend:
+            rilevate = {k: voce.get(k) for k in (
+                "manifest", "const_version", "resource_version",
+                "js_version") if voce.get(k)}
+            valori = set(rilevate.values())
+            versioni.append({
+                "domain": voce.get("domain"),
+                "nome": voce.get("nome") or voce.get("domain"),
+                "versioni": rilevate,
+                "allineate": len(valori) <= 1,
+            })
+    sezioni = {
+        "entita_critiche_unavailable": critiche,
+        "componenti_non_caricati": non_caricate,
+        "riferimenti_dashboard_rotti": rotte_dashboard,
+        "versioni_frontend": versioni,
+    }
+    problemi = (
+        len(critiche) + len(non_caricate)
+        + sum(len(d["entita"]) for d in rotte_dashboard)
+        + sum(1 for v in versioni if not v["allineate"]))
+    return {"ok": problemi == 0, "problemi": problemi,
+            "sezioni": sezioni, "limiti": limiti}
+
+
+def health_problems(esito: dict[str, Any]) -> list[dict[str, Any]]:
+    """Problemi aggregati dall'health check (senza duplicare gli errori
+    integrazione, gia' segnalati da detect_integration_errors)."""
+    sezioni = esito.get("sezioni") or {}
+    problems: list[dict[str, Any]] = []
+    critiche = sezioni.get("entita_critiche_unavailable") or []
+    if critiche:
+        nomi = ", ".join(c["nome"] for c in critiche[:5])
+        problems.append(_problema(
+            key="health:critiche_unavailable", tipo=TIPO_HEALTH,
+            entity_id="config_entry.health_check",
+            nome="Health check: entità critiche non disponibili",
+            dettaglio=f"{len(critiche)} entità critiche unavailable "
+                      f"ora: {nomi}"
+                      + (f" e altre {len(critiche) - 5}"
+                         if len(critiche) > 5 else ""),
+            gravita=GRAVITA_ALTA,
+            entita=[c["entity_id"] for c in critiche]))
+    rotte = sezioni.get("riferimenti_dashboard_rotti") or []
+    totale = sum(len(d["entita"]) for d in rotte)
+    if totale:
+        dettaglio = "; ".join(
+            f"{d['dashboard']}: {', '.join(d['entita'][:4])}"
+            for d in rotte[:3])
+        problems.append(_problema(
+            key="health:dashboard_rotte", tipo=TIPO_HEALTH,
+            entity_id="config_entry.health_check",
+            nome="Health check: riferimenti rotti nelle dashboard",
+            dettaglio=f"{totale} entità citate ma inesistenti — "
+                      f"{dettaglio}",
+            gravita=GRAVITA_MEDIA, entita=[]))
+    disallineate = [v for v in sezioni.get("versioni_frontend") or []
+                    if not v.get("allineate")]
+    for voce in disallineate:
+        versioni = ", ".join(
+            f"{k}={v}" for k, v in voce["versioni"].items())
+        problems.append(_problema(
+            key=f"health:versioni:{voce.get('domain')}",
+            tipo=TIPO_HEALTH, entity_id="config_entry.health_check",
+            nome=f"Health check: versioni frontend {voce.get('nome')}",
+            dettaglio=f"Versioni non allineate ({versioni}): il "
+                      "telefono può servire la card vecchia dalla cache.",
+            gravita=GRAVITA_MEDIA, entita=[]))
+    return problems
