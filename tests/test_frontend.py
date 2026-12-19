@@ -71,6 +71,23 @@ def main():
                 f"{file}: manca {object_id}"
         assert "self.suggested_object_id =" not in testo
 
+    # Regressione 0.9.1: ogni CONF_/DEFAULT_ usato nel coordinator deve
+    # essere importato da const.py (NameError -> entita' unavailable).
+    coord = (COMP / "coordinator.py").read_text()
+    tree = ast.parse(coord)
+    importati = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "const"
+        for alias in node.names
+    }
+    usati = {
+        node.id for node in ast.walk(tree)
+        if isinstance(node, ast.Name)
+        and node.id.startswith(("CONF_", "DEFAULT_"))
+    }
+    assert usati <= importati, f"coordinator: non importati {usati-importati}"
+
     print(f"OK: frontend/setup-health v{version} coerenti")
 
 
