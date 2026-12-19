@@ -103,6 +103,16 @@ colpo d'occhio:
   **ignora il problema per 30 giorni o per sempre** (sezione
   "Ignorati" in fondo, con ripristino). I problemi ignorati non
   contano nel punteggio e non vengono notificati.
+- **Setup guidato** (sotto l'elenco problemi): checklist come card con
+  chip stato scritti per esteso (OK / Da configurare / Non
+  verificabile), dettaglio e dove andare a sistemare ogni voce;
+  conteggio "N da configurare" nell'intestazione e in testata.
+- **Health check post-aggiornamento** (sotto il setup): card per entità
+  critiche non disponibili, componenti non caricati, riferimenti rotti
+  nelle dashboard e versioni frontend/card non allineate, con limiti
+  dichiarati; se è tutto a posto una sola riga lo dice. A controllo
+  disattivato o non ancora eseguito la sezione non compare (niente
+  falso "Tutto ok").
 
 Nessuna configurazione richiesta; il pulsante "Controlla ora" avvia
 subito una nuova verifica. Su mobile (modalità narrow) in alto a
@@ -285,4 +295,4 @@ CPU temperature at 80 °C. The check can be disabled; with no
 system sensors present it stays silent and the panel only shows an
 informational note.
 
-**Guided setup & post-update health check (v0.9.0):** a checklist of incomplete configuration detectable from config entries (empty notify service/targets, Appliance Monitor offline alarm off, automatic backup inactive or no off-system copy, missing/expired Indici Energia tariff expiry, missing Giardino zone flow rate), exposed as `sensor.home_doctor_setup_da_completare` with the full checklist in attributes, plus a post-update health check (critical entities unavailable now, components not loaded, broken dashboard entity references, misaligned frontend/card versions across manifest, version constant, JS header and Lovelace resource `?v=`) as `sensor.home_doctor_health_check`. Response services `home_doctor.setup_checklist` / `home_doctor.health_check` and config-entry diagnostics included; unreadable data is declared as a limit, never invented. Also includes the v0.8.1 broken-reference false-positive fixes.
+**Guided setup & post-update health check (v0.9.0):** a checklist of incomplete configuration detectable from config entries (empty notify service/targets, Appliance Monitor offline alarm off, automatic backup inactive or no off-system copy, missing/expired Indici Energia tariff expiry, missing Giardino zone flow rate), exposed as `sensor.home_doctor_setup_da_completare` with the full checklist in attributes, plus a post-update health check (critical entities unavailable now, components not loaded, broken dashboard entity references, misaligned frontend/card versions across manifest, version constant, JS header and Lovelace resource `?v=`) as `sensor.home_doctor_health_check`. Response services `home_doctor.setup_checklist` / `home_doctor.health_check` and config-entry diagnostics included; unreadable data is declared as a limit, never invented. Also includes the v0.8.1 broken-reference false-positive fixes. **Panel sections (v0.9.1):** the guided-setup checklist and the post-update health check are shown in the sidebar panel below the problem list (status chips spelled out, where to fix each item, declared limits, no false "all ok" when the check is disabled or has not run yet), with Setup/Health counts in the header; v0.9.1 also implements the setup/health entities referenced but not defined in v0.9.0.

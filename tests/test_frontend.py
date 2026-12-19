@@ -1,0 +1,78 @@
+"""Test standalone parte visiva setup/health (senza Home Assistant).
+
+Guardie di rilascio: versioni allineate (manifest, FRONTEND_VERSION,
+commenti JS), sezioni setup/health presenti nel pannello, categoria
+Sistema della card allineata al pannello e classi entita' citate nelle
+piattaforme davvero definite (regressione 0.9.0).
+"""
+
+import ast
+import json
+import pathlib
+import re
+
+ROOT = pathlib.Path(__file__).parent.parent
+COMP = ROOT / "custom_components/home_doctor"
+
+
+def main():
+    manifest = json.loads((COMP / "manifest.json").read_text())
+    version = manifest["version"]
+    const = (COMP / "const.py").read_text()
+    m = re.search(r'FRONTEND_VERSION = "([^"]+)"', const)
+    assert m and m.group(1) == version, "FRONTEND_VERSION != manifest"
+
+    panel = (COMP / "frontend/home-doctor-panel.js").read_text()
+    card = (COMP / "frontend/home-doctor-card.js").read_text()
+    for nome, js in (("panel", panel), ("card", card)):
+        m = re.search(r"v(\d+\.\d+\.\d+)", js.splitlines()[0])
+        assert m and m.group(1) == version, f"versione {nome} != manifest"
+
+    # Sezioni setup/health nel pannello, sotto l'elenco problemi.
+    assert 'id="setup-health"' in panel
+    assert panel.index('id="contenuto"') < panel.index('id="setup-health"')
+    for testo in ("Setup guidato", "Health check post-aggiornamento",
+                  "Da configurare", "Non verificabile",
+                  "nessun problema rilevato", "Setup: ",
+                  "Health check: ", "card vecchia dalla cache"):
+        assert testo in panel, f"manca nel pannello: {testo}"
+    # Niente falso "Tutto ok" a health non eseguito (sezioni vuote).
+    assert "Object.keys(health.sezioni).length" in panel
+
+    # Categoria Sistema della card = tipi del pannello.
+    for tipo in ("setup_incompleto", "health_check", "backup",
+                 "system_resource"):
+        assert f'"{tipo}"' in panel and f'"{tipo}"' in card, tipo
+
+    # Ogni classe citata in async_setup_entry e' definita nel modulo.
+    for piattaforma in ("sensor", "binary_sensor", "button"):
+        tree = ast.parse((COMP / f"{piattaforma}.py").read_text())
+        definite = {n.name for n in tree.body
+                    if isinstance(n, ast.ClassDef)}
+        citate = set()
+        for nodo in ast.walk(tree):
+            if isinstance(nodo, ast.Call) and isinstance(
+                    nodo.func, ast.Name) and nodo.func.id[0].isupper():
+                citate.add(nodo.func.id)
+        mancanti = {c for c in citate
+                    if c not in definite and c != "DeviceInfo"}
+        assert not mancanti, f"{piattaforma}: classi non definite {mancanti}"
+
+    # Entita' setup/health con suggested_object_id attesi (README).
+    attesi = {
+        "sensor.py": ("setup_da_completare", "health_check"),
+        "binary_sensor.py": ("setup_incompleto", "health_check_problemi"),
+        "button.py": ("health_check_ora",),
+    }
+    for file, ids in attesi.items():
+        testo = (COMP / file).read_text()
+        for object_id in ids:
+            assert f'_attr_suggested_object_id = "{object_id}"' in testo, \
+                f"{file}: manca {object_id}"
+        assert "self.suggested_object_id =" not in testo
+
+    print(f"OK: frontend/setup-health v{version} coerenti")
+
+
+if __name__ == "__main__":
+    main()

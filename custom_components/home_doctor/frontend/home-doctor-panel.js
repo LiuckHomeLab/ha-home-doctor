@@ -1,11 +1,14 @@
-// Home Doctor Panel v0.9.0 — pannello sidebar incluso nell'integrazione.
+// Home Doctor Panel v0.9.1 — pannello sidebar incluso nell'integrazione.
 // Punteggio salute casa con storico, card per categoria cliccabili,
 // filtri per gravità, ricerca, problemi come card raggruppate per tipo,
-// azioni rapide (apri entità/automazione, disattiva) e problemi ignorati.
+// azioni rapide (apri entità/automazione, disattiva), problemi ignorati
+// e, sotto l'elenco problemi, le sezioni Setup guidato e Health check
+// post-aggiornamento (card raggio 16, chip stato scritti per esteso).
 // Legge i problemi dal sensore dell'integrazione (attributi "problemi",
-// "problemi_ignorati", "storico_punteggio"), trovato per nome predefinito,
-// suffisso o attributi; si aggiorna a ogni cambio senza perdere filtri,
-// ricerca o sezioni aperte/chiuse.
+// "problemi_ignorati", "storico_punteggio", "setup_checklist",
+// "health_check"), trovato per nome predefinito, suffisso o attributi;
+// si aggiorna a ogni cambio senza perdere filtri, ricerca o sezioni
+// aperte/chiuse.
 
 const CATEGORIE = [
   {
@@ -39,7 +42,7 @@ const CATEGORIE = [
     label: "Sistema",
     icon: "mdi:cog-outline",
     color: "var(--primary-color, #03a9f4)",
-    tipi: ["backup", "system_resource", "integration_error", "integration_unused", "marketplace_unused", "update_pending"],
+    tipi: ["setup_incompleto", "health_check", "backup", "system_resource", "integration_error", "integration_unused", "marketplace_unused", "update_pending"],
   },
   {
     id: "fantasmi",
@@ -133,6 +136,18 @@ const TIPI = {
     icon: "mdi:update",
     suggerimento:
       "C'è un aggiornamento pronto: installalo quando hai un momento, leggendo prima le note di rilascio.",
+  },
+  setup_incompleto: {
+    label: "Configurazione incompleta (setup guidato)",
+    icon: "mdi:clipboard-alert-outline",
+    suggerimento:
+      "Vedi la sezione Setup guidato qui sotto: ogni voce dice cosa manca e dove andare a configurarla.",
+  },
+  health_check: {
+    label: "Health check post-aggiornamento",
+    icon: "mdi:heart-pulse",
+    suggerimento:
+      "Vedi la sezione Health check qui sotto per il dettaglio (entità critiche, dashboard, versioni card).",
   },
   ghost: {
     label: "Entità fantasma",
@@ -364,6 +379,7 @@ class HomeDoctorPanel extends HTMLElement {
         <nav class="categorie" id="categorie" aria-label="Categorie di problemi"></nav>
         <div class="toolbar" id="toolbar"></div>
         <main id="contenuto"></main>
+        <section id="setup-health"></section>
       </div>`;
     this._built = true;
     this._buildMenu();
@@ -637,6 +653,8 @@ class HomeDoctorPanel extends HTMLElement {
       sensor?.attributes?.punteggio_salute,
       sensor?.attributes?.ultimo_controllo,
       sensor?.attributes?.risorse_sistema,
+      sensor?.attributes?.setup_checklist,
+      sensor?.attributes?.health_check,
       this._categoria,
       this._gravita,
       [...this._chiuse],
@@ -657,6 +675,7 @@ class HomeDoctorPanel extends HTMLElement {
     this._renderCategorie(problemi);
     this._renderToolbar(problemi);
     this._renderContenuto();
+    this._renderSetupHealth(sensor);
   }
 
   _graficoStorico(storico, colore) {
@@ -757,6 +776,26 @@ class HomeDoctorPanel extends HTMLElement {
           (conteggi.alta ? ` · ${conteggi.alta} urgenti` : "") +
           (conteggi.media ? ` · ${conteggi.media} da guardare` : "") +
           (conteggi.bassa ? ` · ${conteggi.bassa} lievi` : "");
+    // Riepilogo setup/health in testata (render approvato): solo se i
+    // dati ci sono davvero (checklist non vuota, health eseguito).
+    const checklist = sensor.attributes.setup_checklist;
+    const setupDaFare = Array.isArray(checklist)
+      ? checklist.filter((v) => v.stato === "da_configurare").length
+      : null;
+    const health = sensor.attributes.health_check;
+    const healthProblemi =
+      health && health.sezioni && Object.keys(health.sezioni).length
+        ? Number(health.problemi) || 0
+        : null;
+    const riepilogoSetupHealth =
+      (setupDaFare !== null && checklist.length
+        ? ` · <strong>Setup: ${setupDaFare} da configurare</strong>`
+        : "") +
+      (healthProblemi !== null
+        ? ` · <strong>Health check: ${healthProblemi} ${
+            healthProblemi === 1 ? "problema" : "problemi"
+          }</strong>`
+        : "");
     el.innerHTML = `
       <div class="ring" role="img" aria-label="Punteggio salute casa ${punteggio} su 100">
         <svg viewBox="0 0 84 84" width="84" height="84">
@@ -772,7 +811,7 @@ class HomeDoctorPanel extends HTMLElement {
       <div class="hero-texts">
         <h1>Home Doctor</h1>
         <p class="frase" style="color:${colore}">${fraseSalute(punteggio, problemi.length)}</p>
-        <p class="sub">${escapeHtml(riepilogo)}${ultimoTxt ? ` · ${escapeHtml(ultimoTxt)}` : ""}${escapeHtml(notaRisorse)}</p>
+        <p class="sub">${escapeHtml(riepilogo)}${ultimoTxt ? ` · ${escapeHtml(ultimoTxt)}` : ""}${riepilogoSetupHealth}${escapeHtml(notaRisorse)}</p>
       </div>
       ${this._graficoStorico(storico, colore)}
       <button class="controllo" data-controllo>
@@ -968,6 +1007,67 @@ class HomeDoctorPanel extends HTMLElement {
       </section>`;
   }
 
+  _renderSetupHealth(sensor) {
+    const el = this.shadowRoot.querySelector("#setup-health");
+    if (!el) return;
+    const checklist = sensor?.attributes?.setup_checklist;
+    const health = sensor?.attributes?.health_check;
+    if (!Array.isArray(checklist) && !health) { el.innerHTML = ""; return; }
+    const iconaStato = {
+      ok: ["mdi:check-circle", "var(--success-color, #43a047)", "OK"],
+      da_configurare: ["mdi:alert-circle", "var(--warning-color, #ffa600)", "Da configurare"],
+      non_verificabile: ["mdi:help-circle", "var(--disabled-text-color, #9e9e9e)", "Non verificabile"],
+    };
+    let html = "";
+    if (Array.isArray(checklist) && checklist.length) {
+      const daFare = checklist.filter((v) => v.stato === "da_configurare").length;
+      html += `<section class="sezione">
+        <div class="sezione-head statica"><ha-icon icon="mdi:clipboard-check-outline"></ha-icon>
+          <span class="sezione-label">Setup guidato</span>
+          <span class="count">${daFare} da configurare</span></div>
+        <div class="grid">${checklist.map((v) => {
+          const [icon, color, label] = iconaStato[v.stato] || iconaStato.non_verificabile;
+          return `<article class="card setup-card">
+            <div class="setup-head"><ha-icon icon="${icon}" style="color:${color}"></ha-icon>
+              <strong>${escapeHtml(v.titolo)}</strong>
+              <span class="stato-chip" style="color:${color};border-color:${color}">${label}</span></div>
+            <p>${escapeHtml(v.dettaglio)}</p>
+            ${v.stato === "da_configurare" && v.azione ? `<p class="azione">${escapeHtml(v.azione)}</p>` : ""}
+          </article>`;
+        }).join("")}</div></section>`;
+    }
+    // Health non eseguito/disattivato: sezioni vuote, nessuna sezione
+    // (niente falso "Tutto ok" allo startup o a controllo spento).
+    if (health && health.sezioni && Object.keys(health.sezioni).length) {
+      const sez = health.sezioni;
+      const righe = [];
+      for (const c of sez.entita_critiche_unavailable || [])
+        righe.push(["mdi:wifi-off", "var(--error-color, #db4437)", `Critica non disponibile: ${c.nome}`, c.entity_id]);
+      for (const c of sez.componenti_non_caricati || [])
+        righe.push(["mdi:puzzle-alert-outline", "var(--warning-color, #ffa600)", `Non caricato: ${c.titolo || c.domain}`, c.stato || "stato non caricato"]);
+      for (const d of sez.riferimenti_dashboard_rotti || [])
+        righe.push(["mdi:link-variant-off", "var(--warning-color, #ffa600)", `Dashboard ${d.dashboard}: riferimenti rotti`, (d.entita || []).join(", ")]);
+      for (const v of sez.versioni_frontend || [])
+        if (!v.allineate)
+          righe.push(["mdi:layers-off-outline", "var(--warning-color, #ffa600)", `Versioni non allineate: ${v.nome}`,
+            Object.entries(v.versioni || {}).map(([k, val]) => `${k}=${val}`).join(" · ") +
+              " — il telefono può servire la card vecchia dalla cache."]);
+      html += `<section class="sezione">
+        <div class="sezione-head statica"><ha-icon icon="mdi:heart-pulse"></ha-icon>
+          <span class="sezione-label">Health check post-aggiornamento</span>
+          <span class="count">${health.ok ? "Tutto ok" : `${health.problemi} ${health.problemi === 1 ? "problema" : "problemi"}`}</span></div>
+        ${righe.length ? `<div class="grid">${righe.map(([icon, color, titolo, dettaglio]) => `
+          <article class="card setup-card">
+            <div class="setup-head"><ha-icon icon="${icon}" style="color:${color}"></ha-icon>
+              <strong>${escapeHtml(titolo)}</strong></div>
+            <p>${escapeHtml(dettaglio)}</p></article>`).join("")}</div>`
+          : `<p class="sub">Entità critiche, componenti, dashboard e versioni card: nessun problema rilevato.</p>`}
+        ${(health.limiti || []).map((l) => `<p class="sub">Limite: ${escapeHtml(l)}</p>`).join("")}
+      </section>`;
+    }
+    el.innerHTML = html;
+  }
+
   _renderContenuto() {
     const el = this.shadowRoot.querySelector("#contenuto");
     if (!el) return;
@@ -1125,6 +1225,20 @@ class HomeDoctorPanel extends HTMLElement {
       .avviso ha-icon { --mdc-icon-size: 19px; flex: 0 0 auto; }
 
       .sezione { margin-top: 22px; }
+      .sezione-head.statica { cursor: default; }
+      /* Card setup/health come nel render: raggio 16, bordo uniforme
+         (niente accento sinistro di gravità delle card problema). */
+      .setup-card { --grav: var(--divider-color); border-radius: 16px;
+        padding: 16px; }
+      .setup-card p { margin: 6px 0 0; font-size: 14px;
+        color: var(--secondary-text-color); line-height: 1.45; }
+      .setup-head { display: flex; align-items: center; gap: 8px; }
+      .setup-head strong { flex: 1; min-width: 0; }
+      .stato-chip { border: 1px solid; border-radius: 12px;
+        padding: 2px 9px; font-size: 12px; font-weight: 700;
+        white-space: nowrap; }
+      .setup-card .azione { font-weight: 600;
+        color: var(--primary-text-color); }
       .sezione-head { display: flex; align-items: center; gap: 10px; width: 100%;
         background: none; border: none; padding: 6px 2px; text-align: left;
         font-size: 17px; font-weight: 700; }

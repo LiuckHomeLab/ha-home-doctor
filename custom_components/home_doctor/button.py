@@ -114,3 +114,19 @@ class ReportProvaButton(_HomeDoctorButton):
     async def async_press(self) -> None:
         problemi = (self.coordinator.data or {}).get("problemi", [])
         await self.coordinator.async_send_weekly_report(problemi)
+
+
+class HealthCheckButton(_HomeDoctorButton):
+    """Riesegue subito setup guidato + health check (scan completa)."""
+
+    _attr_name = "Health check ora"
+    _attr_icon = "mdi:heart-pulse"
+    _attr_suggested_object_id = "health_check_ora"
+
+    def __init__(
+        self, coordinator: HomeDoctorCoordinator, entry: ConfigEntry
+    ) -> None:
+        super().__init__(coordinator, entry, "health_check_ora")
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_request_refresh()
