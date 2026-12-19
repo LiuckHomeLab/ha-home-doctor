@@ -41,6 +41,7 @@ from .checks import (
     setup_checklist,
     setup_problems,
     punteggio_salute,
+    resolve_system_detail_sensors,
     resolve_system_sensors,
     sort_problems,
     update_battery_history,
@@ -1034,7 +1035,40 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Risorse di sistema (CPU/RAM/disco/temperatura): sensori
         # configurati o auto-rilevati da System Monitor. Nessun
         # sensore trovato = silenzio, solo nota informativa.
-        risorse_sistema: dict[str, Any] = {"sensori": {}, "valori": {}}
+        risorse_sistema: dict[str, Any] = {
+            "sensori": {}, "valori": {},
+            "sensori_dettaglio": {}, "valori_dettaglio": {},
+        }
+        # Scheda Sistema: sensori risolti anche se gli avvisi risorse
+        # sono disattivati; i problemi restano governati dall'opzione.
+        try:
+            configured_panel = {
+                "cpu": self._option(CONF_SYSTEM_CPU_ENTITY, None),
+                "ram": self._option(CONF_SYSTEM_RAM_ENTITY, None),
+                "disk": self._option(CONF_SYSTEM_DISK_ENTITY, None),
+                "temperature": self._option(
+                    CONF_SYSTEM_TEMPERATURE_ENTITY, None
+                ),
+            }
+            panel_sensors = resolve_system_sensors(states, configured_panel)
+            detail_sensors = resolve_system_detail_sensors(states)
+            per_id_panel = {st["entity_id"]: st for st in states}
+            risorse_sistema = {
+                "sensori": panel_sensors,
+                "valori": {
+                    k: per_id_panel[eid]["state"]
+                    for k, eid in panel_sensors.items()
+                    if eid in per_id_panel
+                },
+                "sensori_dettaglio": detail_sensors,
+                "valori_dettaglio": {
+                    k: per_id_panel[eid]["state"]
+                    for k, eid in detail_sensors.items()
+                    if eid in per_id_panel
+                },
+            }
+        except Exception:  # noqa: BLE001 - scheda opzionale
+            _LOGGER.debug("Risoluzione sensori Sistema fallita", exc_info=True)
         if self._option(
             CONF_SYSTEM_RESOURCES_ENABLED,
             DEFAULT_SYSTEM_RESOURCES_ENABLED,
@@ -1098,13 +1132,11 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 problems += resource_problems
                 per_id = {st["entity_id"]: st for st in states}
-                risorse_sistema = {
-                    "sensori": dict(self._system_sensors),
-                    "valori": {
-                        risorsa: per_id[eid]["state"]
-                        for risorsa, eid in self._system_sensors.items()
-                        if eid in per_id
-                    },
+                risorse_sistema["sensori"] = dict(self._system_sensors)
+                risorse_sistema["valori"] = {
+                    risorsa: per_id[eid]["state"]
+                    for risorsa, eid in self._system_sensors.items()
+                    if eid in per_id
                 }
             except Exception:  # noqa: BLE001 - controllo opzionale
                 _LOGGER.debug(

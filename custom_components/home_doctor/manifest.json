@@ -14,5 +14,5 @@
   "integration_type": "service",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/LiuckHomeLab/ha-home-doctor/issues",
-  "version": "0.9.2"
+  "version": "0.10.0"
 }

@@ -1,9 +1,10 @@
-// Home Doctor Panel v0.9.2 — pannello sidebar incluso nell'integrazione.
+// Home Doctor Panel v0.10.0 — pannello sidebar incluso nell'integrazione.
 // Punteggio salute casa con storico, card per categoria cliccabili,
 // filtri per gravità, ricerca, problemi come card raggruppate per tipo,
 // azioni rapide (apri entità/automazione, disattiva), problemi ignorati
-// e, sotto l'elenco problemi, le sezioni Setup guidato e Health check
-// post-aggiornamento (card raggio 16, chip stato scritti per esteso).
+// Schede Problemi/Setup/Salute/Sistema: Sistema assorbe la vecchia
+// plancia (gauge, dettagli, grafici 24h reali da storico HA).
+// Pannello solo admin (require_admin + guardia frontend + servizi).
 // Legge i problemi dal sensore dell'integrazione (attributi "problemi",
 // "problemi_ignorati", "storico_punteggio", "setup_checklist",
 // "health_check"), trovato per nome predefinito, suffisso o attributi;
@@ -141,13 +142,13 @@ const TIPI = {
     label: "Configurazione incompleta (setup guidato)",
     icon: "mdi:clipboard-alert-outline",
     suggerimento:
-      "Vedi la sezione Setup guidato qui sotto: ogni voce dice cosa manca e dove andare a configurarla.",
+      "Vedi la scheda Setup: ogni voce dice cosa manca e dove andare a configurarla.",
   },
   health_check: {
     label: "Health check post-aggiornamento",
     icon: "mdi:heart-pulse",
     suggerimento:
-      "Vedi la sezione Health check qui sotto per il dettaglio (entità critiche, dashboard, versioni card).",
+      "Vedi la scheda Salute per il dettaglio (entità critiche, dashboard, versioni card).",
   },
   ghost: {
     label: "Entità fantasma",
@@ -251,6 +252,11 @@ class HomeDoctorPanel extends HTMLElement {
     this._timerAvviso = null;
     this._signature = "";
     this._built = false;
+    this._scheda = "problemi";
+    this._storicoSistema = null;
+    this._storicoSistemaAt = 0;
+    this._storicoSistemaKey = "";
+    this._storicoSistemaErrore = "";
   }
 
   set hass(hass) {
@@ -376,15 +382,27 @@ class HomeDoctorPanel extends HTMLElement {
       <div class="page">
         <div class="topbar" id="topbar"></div>
         <header class="hero" id="hero"></header>
-        <nav class="categorie" id="categorie" aria-label="Categorie di problemi"></nav>
-        <div class="toolbar" id="toolbar"></div>
-        <main id="contenuto"></main>
-        <section id="setup-health"></section>
+        <nav class="schede" id="schede" aria-label="Sezioni Home Doctor"></nav>
+        <section data-pane="problemi">
+          <nav class="categorie" id="categorie" aria-label="Categorie di problemi"></nav>
+          <div class="toolbar" id="toolbar"></div>
+          <main id="contenuto"></main>
+        </section>
+        <section data-pane="setup" id="setup"></section>
+        <section data-pane="salute" id="salute"></section>
+        <section data-pane="sistema" id="sistema"></section>
       </div>`;
     this._built = true;
     this._buildMenu();
 
     this.shadowRoot.addEventListener("click", (ev) => {
+      const scheda = ev.target.closest("[data-scheda]");
+      if (scheda) {
+        this._scheda = scheda.dataset.scheda;
+        this._signature = "";
+        this._update();
+        return;
+      }
       const azione = ev.target.closest("[data-azione]");
       if (azione) {
         this._gestisciAzione(azione);
@@ -638,6 +656,17 @@ class HomeDoctorPanel extends HTMLElement {
   _update() {
     if (!this._hass) return;
     if (!this._built) this._build();
+    if (!this._hass.user?.is_admin) {
+      const hero = this.shadowRoot.querySelector("#hero");
+      if (hero) hero.innerHTML = `<div class="hero-texts"><h1>Home Doctor</h1>
+        <p class="frase">Solo amministratori</p>
+        <p class="sub">Questo pannello è riservato agli amministratori di Home Assistant.</p></div>`;
+      for (const id of ["#schede", "#categorie", "#toolbar", "#contenuto", "#setup", "#salute", "#sistema"]) {
+        const el = this.shadowRoot.querySelector(id);
+        if (el) el.innerHTML = "";
+      }
+      return;
+    }
     const sensor = this._sensor();
     const problemi = sensor?.attributes?.problemi || [];
     const ignorati = sensor?.attributes?.problemi_ignorati || [];
@@ -655,8 +684,12 @@ class HomeDoctorPanel extends HTMLElement {
       sensor?.attributes?.risorse_sistema,
       sensor?.attributes?.setup_checklist,
       sensor?.attributes?.health_check,
+      this._scheda,
       this._categoria,
       this._gravita,
+      this._statiSistema(sensor),
+      this._storicoSistema,
+      this._storicoSistemaErrore,
       [...this._chiuse],
       [...this._aperte],
       this._ignoratiAperti,
@@ -672,10 +705,234 @@ class HomeDoctorPanel extends HTMLElement {
     if (signature === this._signature) return;
     this._signature = signature;
     this._renderHero(sensor, problemi, storico);
+    this._renderSchede(sensor, problemi);
     this._renderCategorie(problemi);
     this._renderToolbar(problemi);
     this._renderContenuto();
     this._renderSetupHealth(sensor);
+    this._renderSistema(sensor);
+    if (this._scheda === "sistema") this._caricaStoricoSistema(sensor);
+  }
+
+  _renderSchede(sensor, problemi) {
+    const el = this.shadowRoot.querySelector("#schede");
+    if (!el) return;
+    const checklist = sensor?.attributes?.setup_checklist || [];
+    const setup = checklist.filter((v) => v.stato === "da_configurare").length;
+    const health = sensor?.attributes?.health_check;
+    const salute = health?.sezioni && Object.keys(health.sezioni).length
+      ? Number(health.problemi) || 0 : 0;
+    const sistemaProblemi = problemi.filter((p) => p.tipo === "system_resource").length;
+    const schede = [
+      ["problemi", "Problemi", "mdi:alert-circle-outline", problemi.length],
+      ["setup", "Setup", "mdi:clipboard-check-outline", setup],
+      ["salute", "Salute", "mdi:heart-pulse", salute],
+      ["sistema", "Sistema", "mdi:monitor-dashboard", sistemaProblemi || "OK"],
+    ];
+    el.innerHTML = schede.map(([id, label, icon, badge]) => `
+      <button class="scheda ${this._scheda === id ? "attiva" : ""}"
+        data-scheda="${id}" aria-pressed="${this._scheda === id}">
+        <ha-icon icon="${icon}"></ha-icon>${label}
+        <span class="scheda-badge">${badge}</span>
+      </button>`).join("");
+    for (const pane of this.shadowRoot.querySelectorAll("[data-pane]")) {
+      pane.hidden = pane.dataset.pane !== this._scheda;
+    }
+  }
+
+  _sensoriSistema(sensor) {
+    const risorse = sensor?.attributes?.risorse_sistema || {};
+    const principali = { ...(risorse.sensori || {}) };
+    const dettaglio = { ...(risorse.sensori_dettaglio || {}) };
+    const states = this._hass?.states || {};
+    const cerca = (regex, unita) => Object.keys(states).filter((id) => {
+      if (!id.startsWith("sensor.")) return false;
+      const st = states[id];
+      const u = st.attributes?.unit_of_measurement || "";
+      return regex.test(id.slice(7)) && (!unita || u === unita)
+        && Number.isFinite(Number(st.state));
+    }).sort((a, b) => a.length - b.length || a.localeCompare(b))[0];
+    principali.cpu ||= cerca(/(processor_use|processor_usage|cpu_use|cpu_usage|utilizzo_del_processore|utilizzo_cpu|uso_cpu)$/, "%");
+    principali.ram ||= cerca(/(memory_use_percent|memory_usage_percent|utilizzo_della_memoria_2|utilizzo_memoria|uso_ram)$/, "%");
+    principali.temperature ||= cerca(/(processor_temperature|cpu_temperature|temperatura_del_processore|temperatura_cpu)$/);
+    dettaglio.swap ||= cerca(/(swap_use_percent|swap_usage_percent|utilizzo_swap|uso_swap)$/, "%");
+    dettaglio.memory_used ||= cerca(/(memory_use|memory_usage|utilizzo_della_memoria|utilizzo_memoria|uso_memoria)$/);
+    if (states[dettaglio.memory_used]?.attributes?.unit_of_measurement === "%") delete dettaglio.memory_used;
+    dettaglio.memory_free ||= cerca(/(memory_free|free_memory|memoria_libera)$/);
+    dettaglio.disk_used ||= cerca(/(disk_use|disk_usage|utilizzo_del_disco|utilizzo_disco|uso_disco)$/);
+    if (states[dettaglio.disk_used]?.attributes?.unit_of_measurement === "%") delete dettaglio.disk_used;
+    dettaglio.disk_free ||= cerca(/(disk_free|free_disk|spazio_libero_su_disco|disco_libero)$/);
+    dettaglio.load_1 ||= cerca(/(load_1_min|load_1m|carico_1_min)$/);
+    dettaglio.load_5 ||= cerca(/(load_5_min|load_5m|carico_5_min)$/);
+    dettaglio.load_15 ||= cerca(/(load_15_min|load_15m|carico_15_min)$/);
+    dettaglio.last_boot ||= Object.keys(states).filter((id) =>
+      id.startsWith("sensor.") && /(last_boot|tempo_di_attivita|ultimo_avvio|uptime)$/.test(id.slice(7))
+    ).sort((a, b) => a.length - b.length)[0];
+    return { principali, dettaglio };
+  }
+
+  _statiSistema(sensor) {
+    const { principali, dettaglio } = this._sensoriSistema(sensor);
+    return [...Object.values(principali), ...Object.values(dettaglio)]
+      .map((id) => [id, this._hass?.states?.[id]?.state]);
+  }
+
+  async _caricaStoricoSistema(sensor) {
+    const { principali } = this._sensoriSistema(sensor);
+    const ids = [principali.cpu, principali.ram, principali.temperature].filter(Boolean);
+    if (!ids.length || !this._hass?.callWS) return;
+    const key = ids.join(",");
+    if (this._storicoSistemaKey === key && Date.now() - this._storicoSistemaAt < 300000) return;
+    this._storicoSistemaKey = key;
+    this._storicoSistemaAt = Date.now();
+    const fine = new Date();
+    const inizio = new Date(fine.getTime() - 24 * 3600 * 1000);
+    try {
+      const risposta = await this._hass.callWS({
+        type: "history/history_during_period",
+        start_time: inizio.toISOString(),
+        end_time: fine.toISOString(),
+        entity_ids: ids,
+        minimal_response: true,
+        no_attributes: true,
+      });
+      this._storicoSistema = risposta || {};
+      this._storicoSistemaErrore = "";
+    } catch (err) {
+      this._storicoSistema = {};
+      this._storicoSistemaErrore = err?.message || "Storico non disponibile";
+    }
+    this._signature = "";
+    this._update();
+  }
+
+  _puntiStorico(entityId) {
+    const serie = this._storicoSistema?.[entityId] || [];
+    return serie.map((p) => {
+      const valore = Number(p.s ?? p.state);
+      const quando = p.lu ? p.lu * 1000
+        : new Date(p.last_changed || p.last_updated || p.lc || 0).getTime();
+      return { valore, quando };
+    }).filter((p) => Number.isFinite(p.valore) && p.quando > 0);
+  }
+
+  _graficoSistema(titolo, serie) {
+    const presenti = serie.filter((x) => x.entityId);
+    if (!presenti.length) return `<div class="card sistema-card"><strong>${titolo}</strong>
+      <p class="sub">Sensori non trovati: aggiungi System Monitor.</p></div>`;
+    if (!this._storicoSistema) return `<div class="card sistema-card"><strong>${titolo}</strong>
+      <p class="sub">Carico lo storico 24 ore…</p></div>`;
+    if (this._storicoSistemaErrore) return `<div class="card sistema-card"><strong>${titolo}</strong>
+      <p class="sub">Storico non disponibile: ${escapeHtml(this._storicoSistemaErrore)}</p></div>`;
+    const W = 320, H = 96, PAD = 8;
+    const fine = Date.now(), inizio = fine - 24 * 3600 * 1000;
+    const linee = presenti.map((x) => ({ ...x, punti: this._puntiStorico(x.entityId) }));
+    const valori = linee.flatMap((x) => x.punti.map((p) => p.valore));
+    if (!valori.length) return `<div class="card sistema-card"><strong>${titolo}</strong>
+      <p class="sub">Nessun dato nelle ultime 24 ore.</p></div>`;
+    let max = Math.max(...valori, 10);
+    max = Math.ceil(max / 10) * 10;
+    const paths = linee.map((x) => {
+      const punti = x.punti.map((p) => {
+        const px = PAD + Math.max(0, Math.min(1, (p.quando - inizio) / (fine - inizio))) * (W - 2 * PAD);
+        const py = H - PAD - (Math.max(0, p.valore) / max) * (H - 2 * PAD);
+        return `${px.toFixed(1)},${py.toFixed(1)}`;
+      }).join(" ");
+      return punti ? `<polyline points="${punti}" fill="none" stroke="${x.colore}" stroke-width="2" stroke-linejoin="round"/>` : "";
+    }).join("");
+    const legenda = linee.map((x) =>
+      `<span><i style="background:${x.colore}"></i>${x.label}</span>`).join("");
+    return `<div class="card sistema-card"><strong>${titolo}</strong>
+      <svg class="sistema-graph" viewBox="0 0 ${W} ${H}" role="img" aria-label="${titolo}, ultime 24 ore, massimo ${max}">
+        <line x1="${PAD}" y1="${H - PAD}" x2="${W - PAD}" y2="${H - PAD}" stroke="var(--divider-color)"/>
+        ${paths}</svg>
+      <div class="sistema-legenda">${legenda}<span>max ${max}</span></div></div>`;
+  }
+
+  _gaugeSistema(label, entityId, unita, giallo, rosso) {
+    const st = entityId ? this._hass?.states?.[entityId] : null;
+    const valore = Number(st?.state);
+    if (!st || !Number.isFinite(valore)) return `<div class="card sistema-card gauge-card">
+      <div class="gauge-vuoto">—</div><div class="gauge-nome">${label}</div>
+      <div class="gauge-stato neutro">Sensore non trovato</div></div>`;
+    const pct = Math.max(0, Math.min(100, valore));
+    const colore = valore >= rosso ? "var(--error-color, #db4437)"
+      : valore >= giallo ? "var(--warning-color, #ffa600)"
+      : "var(--success-color, #43a047)";
+    const stato = valore >= rosso ? "Critico" : valore >= giallo ? "Da guardare" : "Nella norma";
+    const r = 42, cx = 50, cy = 50;
+    const a = Math.PI * (1 - pct / 100);
+    const x = cx + r * Math.cos(a), y = cy - r * Math.sin(a);
+    const arco = pct > 0 ? `<path d="M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)}"
+      fill="none" stroke="${colore}" stroke-width="9" stroke-linecap="round"/>` : "";
+    const testo = `${valore.toLocaleString("it-IT", { maximumFractionDigits: 1 })} ${unita}`;
+    return `<div class="card sistema-card gauge-card">
+      <svg viewBox="0 0 100 58" class="sistema-graph" role="img" aria-label="${label} ${testo}, ${stato}">
+        <path d="M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}" fill="none"
+          stroke="var(--divider-color)" stroke-width="9" stroke-linecap="round"/>${arco}</svg>
+      <div class="gauge-valore">${testo}</div>
+      <div class="gauge-nome">${label}</div>
+      <div class="gauge-stato" style="color:${colore}">✓ ${stato}</div></div>`;
+  }
+
+  _valoreDettaglio(entityId) {
+    const st = entityId ? this._hass?.states?.[entityId] : null;
+    if (!st || ["unknown", "unavailable"].includes(st.state)) return null;
+    const unita = st.attributes?.unit_of_measurement || "";
+    if (st.attributes?.device_class === "timestamp" || /^\d{4}-\d{2}-\d{2}T/.test(st.state)) {
+      const d = new Date(st.state);
+      if (!Number.isNaN(d.getTime())) return d.toLocaleString("it-IT", {
+        day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    }
+    const n = Number(st.state);
+    if (Number.isFinite(n)) return `${n.toLocaleString("it-IT", { maximumFractionDigits: 2 })}${unita ? ` ${unita}` : ""}`;
+    return st.state;
+  }
+
+  _renderSistema(sensor) {
+    const el = this.shadowRoot.querySelector("#sistema");
+    if (!el) return;
+    const { principali, dettaglio } = this._sensoriSistema(sensor);
+    const righe = [
+      ["RAM utilizzata", dettaglio.memory_used],
+      ["RAM libera", dettaglio.memory_free],
+      ["Disco utilizzato", dettaglio.disk_used],
+      ["Disco libero", dettaglio.disk_free],
+    ].map(([label, id]) => [label, this._valoreDettaglio(id)]);
+    const carichi = [dettaglio.load_1, dettaglio.load_5, dettaglio.load_15]
+      .map((id) => this._valoreDettaglio(id));
+    if (carichi.some(Boolean)) righe.push(["Carico 1 / 5 / 15 min", carichi.map((v) => v || "—").join(" / ")]);
+    righe.push(["Ultimo avvio", this._valoreDettaglio(dettaglio.last_boot)]);
+    const dettagli = righe.filter(([, v]) => v).map(([label, v]) =>
+      `<li><span>${label}</span><strong>${escapeHtml(v)}</strong></li>`).join("");
+    el.innerHTML = `
+      <section class="sezione"><div class="sezione-head statica">
+        <ha-icon icon="mdi:chart-gauge"></ha-icon><span class="sezione-label">Risorse</span></div>
+        <div class="sistema-gauges">
+          ${this._gaugeSistema("CPU", principali.cpu, "%", 70, 90)}
+          ${this._gaugeSistema("RAM", principali.ram, "%", 70, 90)}
+          ${this._gaugeSistema("Temp. CPU", principali.temperature, "°C", 65, 80)}
+          ${this._gaugeSistema("Swap", dettaglio.swap, "%", 50, 80)}
+        </div></section>
+      <div class="sistema-grid">
+        <section class="sezione"><div class="sezione-head statica">
+          <ha-icon icon="mdi:magnify"></ha-icon><span class="sezione-label">Dettagli</span></div>
+          <div class="card sistema-card">${dettagli
+            ? `<ul class="sistema-rows">${dettagli}</ul>`
+            : `<p class="sub">Sensori dettaglio non trovati: aggiungi System Monitor.</p>`}</div>
+        </section>
+        <section class="sezione"><div class="sezione-head statica">
+          <ha-icon icon="mdi:chart-line"></ha-icon><span class="sezione-label">Andamento 24 ore</span></div>
+          ${this._graficoSistema("CPU e RAM", [
+            { label: "CPU", entityId: principali.cpu, colore: "var(--primary-color, #03a9f4)" },
+            { label: "RAM", entityId: principali.ram, colore: "var(--warning-color, #ffa600)" },
+          ])}
+          <div style="height:12px"></div>
+          ${this._graficoSistema("Temperatura", [
+            { label: "Temp. CPU", entityId: principali.temperature, colore: "var(--error-color, #db4437)" },
+          ])}
+        </section>
+      </div>`;
   }
 
   _graficoStorico(storico, colore) {
@@ -1008,17 +1265,21 @@ class HomeDoctorPanel extends HTMLElement {
   }
 
   _renderSetupHealth(sensor) {
-    const el = this.shadowRoot.querySelector("#setup-health");
-    if (!el) return;
+    const elSetup = this.shadowRoot.querySelector("#setup");
+    const elSalute = this.shadowRoot.querySelector("#salute");
+    if (!elSetup || !elSalute) return;
     const checklist = sensor?.attributes?.setup_checklist;
     const health = sensor?.attributes?.health_check;
-    if (!Array.isArray(checklist) && !health) { el.innerHTML = ""; return; }
+    if (!Array.isArray(checklist) && !health) {
+      elSetup.innerHTML = ""; elSalute.innerHTML = ""; return;
+    }
     const iconaStato = {
       ok: ["mdi:check-circle", "var(--success-color, #43a047)", "OK"],
       da_configurare: ["mdi:alert-circle", "var(--warning-color, #ffa600)", "Da configurare"],
       non_verificabile: ["mdi:help-circle", "var(--disabled-text-color, #9e9e9e)", "Non verificabile"],
     };
     let html = "";
+    let htmlSalute = "";
     if (Array.isArray(checklist) && checklist.length) {
       const daFare = checklist.filter((v) => v.stato === "da_configurare").length;
       html += `<section class="sezione">
@@ -1052,7 +1313,7 @@ class HomeDoctorPanel extends HTMLElement {
           righe.push(["mdi:layers-off-outline", "var(--warning-color, #ffa600)", `Versioni non allineate: ${v.nome}`,
             Object.entries(v.versioni || {}).map(([k, val]) => `${k}=${val}`).join(" · ") +
               " — il telefono può servire la card vecchia dalla cache."]);
-      html += `<section class="sezione">
+      htmlSalute += `<section class="sezione">
         <div class="sezione-head statica"><ha-icon icon="mdi:heart-pulse"></ha-icon>
           <span class="sezione-label">Health check post-aggiornamento</span>
           <span class="count">${health.ok ? "Tutto ok" : `${health.problemi} ${health.problemi === 1 ? "problema" : "problemi"}`}</span></div>
@@ -1065,7 +1326,10 @@ class HomeDoctorPanel extends HTMLElement {
         ${(health.limiti || []).map((l) => `<p class="sub">Limite: ${escapeHtml(l)}</p>`).join("")}
       </section>`;
     }
-    el.innerHTML = html;
+    elSetup.innerHTML = html || `<div class="empty"><h2>Setup non disponibile</h2>
+      <p>La checklist non è ancora stata calcolata o è disattivata.</p></div>`;
+    elSalute.innerHTML = htmlSalute || `<div class="empty"><h2>Salute non disponibile</h2>
+      <p>L'health check non è ancora stato eseguito o è disattivato.</p></div>`;
   }
 
   _renderContenuto() {
@@ -1182,6 +1446,40 @@ class HomeDoctorPanel extends HTMLElement {
         font-size: 11.5px; color: var(--secondary-text-color); margin-top: 2px; }
       .storico-vuoto { margin: 6px 0 0; font-size: 13px; line-height: 1.45;
         color: var(--secondary-text-color); }
+
+      .schede { display: flex; gap: 8px; margin-top: 16px; overflow-x: auto;
+        padding-bottom: 4px; }
+      .scheda { display: inline-flex; align-items: center; gap: 7px;
+        flex: 0 0 auto; background: var(--card-background-color);
+        border: 1px solid var(--divider-color); border-radius: 18px;
+        padding: 8px 14px; font-weight: 600; color: var(--secondary-text-color); }
+      .scheda ha-icon { --mdc-icon-size: 19px; }
+      .scheda.attiva { background: var(--primary-color); border-color: var(--primary-color);
+        color: var(--text-primary-color, #fff); }
+      .scheda-badge { background: color-mix(in srgb, currentColor 18%, transparent);
+        border-radius: 11px; padding: 0 8px; font-size: 12px; font-weight: 700; }
+      [data-pane][hidden] { display: none; }
+      .sistema-gauges { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+      .sistema-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px;
+        align-items: start; }
+      .sistema-card { --grav: var(--divider-color); border-radius: 16px; padding: 16px; }
+      .gauge-card { text-align: center; }
+      .gauge-valore { font-size: 24px; font-weight: 700; margin-top: -34px; }
+      .gauge-vuoto { font-size: 30px; font-weight: 700; padding: 18px 0 4px;
+        color: var(--secondary-text-color); }
+      .gauge-nome { font-size: 14px; font-weight: 600; color: var(--secondary-text-color); }
+      .gauge-stato { font-size: 12.5px; font-weight: 700; margin-top: 2px; }
+      .gauge-stato.neutro { color: var(--secondary-text-color); }
+      .sistema-rows { list-style: none; margin: 0; padding: 0; }
+      .sistema-rows li { display: flex; justify-content: space-between; gap: 14px;
+        padding: 9px 2px; border-bottom: 1px solid var(--divider-color); font-size: 14px; }
+      .sistema-rows li:last-child { border-bottom: none; }
+      .sistema-rows span { color: var(--secondary-text-color); }
+      .sistema-graph { display: block; width: 100%; height: auto; }
+      .sistema-legenda { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+        font-size: 12.5px; color: var(--secondary-text-color); }
+      .sistema-legenda i { display: inline-block; width: 14px; height: 3px;
+        vertical-align: middle; margin-right: 5px; }
 
       .categorie { display: grid; grid-template-columns: repeat(5, 1fr);
         gap: 12px; margin-top: 16px; }
@@ -1327,6 +1625,8 @@ class HomeDoctorPanel extends HTMLElement {
 
       @media (max-width: 980px) {
         .categorie { grid-template-columns: repeat(3, 1fr); }
+        .sistema-gauges { grid-template-columns: repeat(2, 1fr); }
+        .sistema-grid { grid-template-columns: 1fr; }
       }
       @media (max-width: 760px) {
         .page { padding: 14px 12px 32px; }

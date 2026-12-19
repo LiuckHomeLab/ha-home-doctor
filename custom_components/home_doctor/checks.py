@@ -1389,6 +1389,68 @@ def resolve_system_sensors(
     return risolti
 
 
+# Sensori dettaglio scheda Sistema: stessi System Monitor, nomi EN/IT.
+_SYSTEM_DETAIL_PATTERNS: dict[str, tuple[re.Pattern[str], tuple[str, ...]]] = {
+    "swap": (re.compile(r"(swap_use_percent|swap_usage_percent|utilizzo_swap|uso_swap)$"), ("%",)),
+    "memory_used": (re.compile(r"(memory_use|memory_usage|utilizzo_della_memoria|utilizzo_memoria|uso_memoria)$"), ("MiB", "MB", "GiB", "GB")),
+    "memory_free": (re.compile(r"(memory_free|free_memory|memoria_libera)$"), ("MiB", "MB", "GiB", "GB")),
+    "disk_used": (re.compile(r"(disk_use|disk_usage|utilizzo_del_disco|utilizzo_disco|uso_disco)$"), ("GiB", "GB", "MiB", "MB")),
+    "disk_free": (re.compile(r"(disk_free|free_disk|spazio_libero_su_disco|disco_libero)$"), ("GiB", "GB", "MiB", "MB")),
+    "load_1": (re.compile(r"(load_1_min|load_1m|carico_1_min)$"), ("",)),
+    "load_5": (re.compile(r"(load_5_min|load_5m|carico_5_min)$"), ("",)),
+    "load_15": (re.compile(r"(load_15_min|load_15m|carico_15_min)$"), ("",)),
+    "last_boot": (re.compile(r"(last_boot|tempo_di_attivita|ultimo_avvio|uptime)$"), ("",)),
+}
+
+
+def resolve_system_detail_sensors(
+    states: list[dict[str, Any]],
+) -> dict[str, str]:
+    """Dettaglio Sistema -> entity_id auto-rilevato (EN/IT).
+
+    Percentuali e valori assoluti restano distinti tramite unità:
+    memory/disk senza ``%``; swap solo percentuale. Ultimo avvio può
+    essere timestamp (device_class timestamp) o durata uptime.
+    """
+    risolti: dict[str, str] = {}
+    for chiave, (pattern, unita_ok) in _SYSTEM_DETAIL_PATTERNS.items():
+        candidati = []
+        for state in states:
+            entity_id = state.get("entity_id", "")
+            if not entity_id.startswith("sensor."):
+                continue
+            nome = entity_id.split(".", 1)[1]
+            if not pattern.search(nome):
+                continue
+            attrs = state.get("attributes") or {}
+            if attrs.get("device_class") == "battery":
+                continue
+            unita = _unita_misura(state)
+            if chiave == "last_boot":
+                if not (
+                    attrs.get("device_class") == "timestamp"
+                    or _parse_dt(state.get("state"))
+                    or _valore_numerico(state) is not None
+                ):
+                    continue
+            else:
+                if _valore_numerico(state) is None:
+                    continue
+                if unita and unita not in unita_ok:
+                    continue
+                if chiave in {"memory_used", "disk_used"} and unita == "%":
+                    continue
+            candidati.append(state)
+        if candidati:
+            candidati.sort(key=lambda st: (
+                st.get("platform") != "systemmonitor",
+                any(x in st["entity_id"] for x in _SYSTEM_SECONDARY if chiave != "swap"),
+                len(st["entity_id"]), st["entity_id"],
+            ))
+            risolti[chiave] = candidati[0]["entity_id"]
+    return risolti
+
+
 def update_resource_history(
     history: dict[str, Any] | None,
     states: list[dict[str, Any]],

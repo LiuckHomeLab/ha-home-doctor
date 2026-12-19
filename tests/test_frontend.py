@@ -28,9 +28,19 @@ def main():
         m = re.search(r"v(\d+\.\d+\.\d+)", js.splitlines()[0])
         assert m and m.group(1) == version, f"versione {nome} != manifest"
 
-    # Sezioni setup/health nel pannello, sotto l'elenco problemi.
-    assert 'id="setup-health"' in panel
-    assert panel.index('id="contenuto"') < panel.index('id="setup-health"')
+    # Schede Problemi/Setup/Salute/Sistema nel pannello.
+    for scheda in ("problemi", "setup", "salute", "sistema"):
+        assert f'data-pane="{scheda}"' in panel
+    assert 'id="setup"' in panel and 'id="salute"' in panel
+    assert 'id="sistema"' in panel
+    assert "history/history_during_period" in panel
+    assert "_gaugeSistema" in panel and "_renderSistema" in panel
+    # Tutto Home Doctor solo admin: pannello, guardia frontend, servizi.
+    init = (COMP / "__init__.py").read_text()
+    assert "require_admin=True" in init
+    assert "require_admin=False" not in init
+    assert init.count("await _require_admin(hass, call)") >= 5
+    assert "user?.is_admin" in panel
     for testo in ("Setup guidato", "Health check post-aggiornamento",
                   "Da configurare", "Non verificabile",
                   "nessun problema rilevato", "Setup: ",

@@ -950,6 +950,43 @@ def main():
                                    frontend=None)
     assert esito_ok["ok"] is True and len(esito_ok["limiti"]) == 2
 
+    # Scheda Sistema: sensori dettaglio System Monitor italiani reali.
+    dettaglio = checks.resolve_system_detail_sensors([
+        state("sensor.system_monitor_utilizzo_swap", "1.1",
+              {"unit_of_measurement": "%"}, platform="systemmonitor"),
+        state("sensor.system_monitor_utilizzo_della_memoria", "1586",
+              {"unit_of_measurement": "MiB"}, platform="systemmonitor"),
+        state("sensor.system_monitor_utilizzo_della_memoria_2", "20.5",
+              {"unit_of_measurement": "%"}, platform="systemmonitor"),
+        state("sensor.system_monitor_memoria_libera", "6137",
+              {"unit_of_measurement": "MiB"}, platform="systemmonitor"),
+        state("sensor.system_monitor_utilizzo_del_disco", "12.2",
+              {"unit_of_measurement": "GiB"}, platform="systemmonitor"),
+        state("sensor.system_monitor_spazio_libero_su_disco", "14.2",
+              {"unit_of_measurement": "GiB"}, platform="systemmonitor"),
+        state("sensor.system_monitor_carico_1_min", "0.01", {},
+              platform="systemmonitor"),
+        state("sensor.system_monitor_carico_5_min", "0.04", {},
+              platform="systemmonitor"),
+        state("sensor.system_monitor_carico_15_min", "0", {},
+              platform="systemmonitor"),
+        state("sensor.system_monitor_tempo_di_attivita",
+              "2026-12-03T14:55:00+01:00",
+              {"device_class": "timestamp"}, platform="systemmonitor"),
+    ])
+    assert dettaglio == {
+        "swap": "sensor.system_monitor_utilizzo_swap",
+        "memory_used": "sensor.system_monitor_utilizzo_della_memoria",
+        "memory_free": "sensor.system_monitor_memoria_libera",
+        "disk_used": "sensor.system_monitor_utilizzo_del_disco",
+        "disk_free": "sensor.system_monitor_spazio_libero_su_disco",
+        "load_1": "sensor.system_monitor_carico_1_min",
+        "load_5": "sensor.system_monitor_carico_5_min",
+        "load_15": "sensor.system_monitor_carico_15_min",
+        "last_boot": "sensor.system_monitor_tempo_di_attivita",
+    }, dettaglio
+
+
     print(f"OK: {len(problems)} problemi rilevati come atteso")
     for p in problems:
         print(f" - [{p['gravita']}] {p['tipo']}: {p['nome']} — {p['dettaglio']}")

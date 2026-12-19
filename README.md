@@ -73,17 +73,20 @@ salute giornaliero, ultimi 90 giorni) e `backup` (diagnostica:
 età ultimo backup, posizioni, retention se rilevabile, prossimo
 automatico e limiti di verificabilità).
 
-Servizi: `home_doctor.ignora_problema` (`chiave`, `giorni`; 0 = per
+Servizi (solo amministratori, verificati lato server):
+`home_doctor.ignora_problema` (`chiave`, `giorni`; 0 = per
 sempre), `home_doctor.ripristina_problema` (`chiave`) e
-`home_doctor.disinstalla_marketplace` (`chiave`, solo amministratori:
+`home_doctor.disinstalla_marketplace` (`chiave`:
 disinstalla dal Marketplace il pacchetto di un problema "Installato
 ma non usato" ancora presente), usati dai pulsanti del pannello. Servizi con risposta: `home_doctor.setup_checklist` e `home_doctor.health_check` rieseguono il controllo e restituiscono checklist/esito. La diagnostica dell'integrazione (Scarica diagnostica) include checklist setup, health check e backup, senza segreti.
 
 ## Pannello nella barra laterale
 
 L'integrazione registra da sola la voce **Home Doctor** nella barra
-laterale (icona stetoscopio). La pagina è pensata per essere letta a
-colpo d'occhio:
+laterale (icona stetoscopio), **visibile solo agli amministratori**
+(`require_admin`, guardia nel pannello e servizi protetti lato
+server). La pagina è pensata per essere letta a colpo d'occhio, con
+schede **Problemi · Setup · Salute · Sistema**:
 
 - **Punteggio salute casa** 0-100 con anello colorato e frase
   riassuntiva ("La casa sta bene", "Qualche cosa da sistemare",
@@ -103,16 +106,24 @@ colpo d'occhio:
   **ignora il problema per 30 giorni o per sempre** (sezione
   "Ignorati" in fondo, con ripristino). I problemi ignorati non
   contano nel punteggio e non vengono notificati.
-- **Setup guidato** (sotto l'elenco problemi): checklist come card con
+- **Setup guidato** (scheda Setup): checklist come card con
   chip stato scritti per esteso (OK / Da configurare / Non
   verificabile), dettaglio e dove andare a sistemare ogni voce;
   conteggio "N da configurare" nell'intestazione e in testata.
-- **Health check post-aggiornamento** (sotto il setup): card per entità
+- **Health check post-aggiornamento** (scheda Salute): card per entità
   critiche non disponibili, componenti non caricati, riferimenti rotti
   nelle dashboard e versioni frontend/card non allineate, con limiti
   dichiarati; se è tutto a posto una sola riga lo dice. A controllo
   disattivato o non ancora eseguito la sezione non compare (niente
   falso "Tutto ok").
+
+- **Sistema** (scheda Sistema): gauge CPU/RAM/Temp. CPU/Swap con le
+  soglie della vecchia plancia Sistema (70/90, 65/80, 50/80) e stato
+  scritto, dettagli RAM/disco/carico/ultimo avvio e grafici reali
+  delle ultime 24 ore da storico Home Assistant. Sensori System
+  Monitor auto-rilevati (nomi EN/IT) o configurati nelle opzioni;
+  sensore mancante dichiarato, mai grafico inventato. La vecchia
+  plancia Sistema può quindi essere eliminata.
 
 Nessuna configurazione richiesta; il pulsante "Controlla ora" avvia
 subito una nuova verifica. Su mobile (modalità narrow) in alto a

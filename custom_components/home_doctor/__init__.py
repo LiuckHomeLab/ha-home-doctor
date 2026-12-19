@@ -9,6 +9,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import (HomeAssistant, ServiceCall,
                                 ServiceResponse, SupportsResponse)
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import config_validation as cv
 
 from .const import (
@@ -62,7 +63,7 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
                         "trust_external": False,
                     }
                 },
-                require_admin=False,
+                require_admin=True,
             )
         except ValueError:
             # Pannello gia' registrato (reload/seconda entry): va bene.
@@ -76,7 +77,16 @@ def _coordinator(hass: HomeAssistant) -> HomeDoctorCoordinator | None:
     return coordinators[0] if coordinators else None
 
 
+async def _require_admin(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Home Doctor è solo admin anche lato server, non solo pannello."""
+    user_id = call.context.user_id
+    user = await hass.auth.async_get_user(user_id) if user_id else None
+    if user is None or not user.is_admin:
+        raise Unauthorized
+
+
 async def _async_ignora_problema(hass: HomeAssistant, call: ServiceCall) -> None:
+    await _require_admin(hass, call)
     coordinator = _coordinator(hass)
     if coordinator is not None:
         await coordinator.async_ignore_problem(
@@ -87,6 +97,7 @@ async def _async_ignora_problema(hass: HomeAssistant, call: ServiceCall) -> None
 async def _async_ripristina_problema(
     hass: HomeAssistant, call: ServiceCall
 ) -> None:
+    await _require_admin(hass, call)
     coordinator = _coordinator(hass)
     if coordinator is not None:
         await coordinator.async_restore_problem(str(call.data.get("chiave", "")))
@@ -101,6 +112,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         await _async_ripristina_problema(hass, call)
 
     async def _disinstalla(call: ServiceCall) -> None:
+        await _require_admin(hass, call)
         coordinator = _coordinator(hass)
         if coordinator is not None:
             await coordinator.async_uninstall_marketplace(
@@ -114,6 +126,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     )
 
     async def _setup_checklist(call: ServiceCall) -> ServiceResponse:
+        await _require_admin(hass, call)
         coordinator = _coordinator(hass)
         if coordinator is None:
             return {"checklist": []}
@@ -125,6 +138,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                     if v.get("stato") == "da_configurare")}
 
     async def _health_check(call: ServiceCall) -> ServiceResponse:
+        await _require_admin(hass, call)
         coordinator = _coordinator(hass)
         if coordinator is None:
             return {"ok": True, "problemi": 0, "sezioni": {},
