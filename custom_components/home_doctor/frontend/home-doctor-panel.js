@@ -1,4 +1,4 @@
-// Home Doctor Panel v0.10.0 — pannello sidebar incluso nell'integrazione.
+// Home Doctor Panel v0.10.1 — pannello sidebar incluso nell'integrazione.
 // Punteggio salute casa con storico, card per categoria cliccabili,
 // filtri per gravità, ricerca, problemi come card raggruppate per tipo,
 // azioni rapide (apri entità/automazione, disattiva), problemi ignorati
@@ -1409,14 +1409,12 @@ class HomeDoctorPanel extends HTMLElement {
       .topbar.visibile { display: flex; }
       .top-title { font-size: 20px; font-weight: 700; }
       .menu-btn { --mdc-icon-button-size: 44px; }
-      .menu-fallback { display: inline-flex; align-items: center;
+      .menu-fallback { display: none; align-items: center;
         justify-content: center; width: 44px; height: 44px;
         background: none; border: none; border-radius: 50%;
         color: var(--primary-text-color); --mdc-icon-size: 24px; }
       .menu-fallback:active { background: var(--divider-color); }
-      @media (max-width: 760px) {
-        .topbar { display: flex; }
-      }
+      .topbar.visibile .menu-fallback { display: inline-flex; }
 
       .hero { display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
         background: var(--card-background-color);

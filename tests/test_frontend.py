@@ -49,6 +49,11 @@ def main():
     # Niente falso "Tutto ok" a health non eseguito (sezioni vuote).
     assert "Object.keys(health.sezioni).length" in panel
 
+    # Regola pannelli: solo hamburger barra laterale HA.
+    assert "ha-menu-button" in panel
+    assert "hass-toggle-menu" in panel
+    assert "home-btn" not in panel and "⌂ Home" not in panel
+
     # Categoria Sistema della card = tipi del pannello.
     for tipo in ("setup_incompleto", "health_check", "backup",
                  "system_resource"):
@@ -97,6 +102,16 @@ def main():
         and node.id.startswith(("CONF_", "DEFAULT_"))
     }
     assert usati <= importati, f"coordinator: non importati {usati-importati}"
+
+    # Regressione backup: l'elenco copie si legge con
+    # await manager.async_get_backups() e le posizioni da
+    # manager.backup_agents; gli attributi sincroni
+    # manager.backups/manager.agents non esistono in HA e
+    # rendevano il controllo sempre "non verificabile".
+    assert "async_get_backups" in coord
+    assert "backup_agents" in coord
+    assert "automatic_backups_configured" in coord
+    assert "backup_automatico" in coord  # evento localizzato it
 
     print(f"OK: frontend/setup-health v{version} coerenti")
 

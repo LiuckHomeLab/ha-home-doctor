@@ -1696,6 +1696,9 @@ def valuta_baseline(
 #   "backups": [{"date": iso|datetime, "agents": [agent_id, ...],
 #                "protected": bool|None}],
 #   "agenti": [agent_id, ...],     # posizioni note/configurate
+#   "agenti_in_errore": [agent_id],  # posizioni non leggibili ora:
+#                                  # limite di verifica, non un
+#                                  # problema accertato
 #   "retention": {"copies": int|None, "days": int|None} | None,
 #   "ultimo_automatico_riuscito": iso|None,
 #   "prossimo_automatico": iso|None,
@@ -1761,6 +1764,20 @@ def diagnostica_backup(
         None,
     )
     agenti = [str(a) for a in (info.get("agenti") or []) if a]
+    agenti_in_errore = [
+        str(a) for a in (info.get("agenti_in_errore") or []) if a
+    ]
+    limiti = (
+        "Home Assistant non espone se l'emergency kit e' stato "
+        "scaricato ne' dove si trova fisicamente una posizione "
+        "di rete: l'emergency kit va confermato nelle opzioni "
+        "di Home Doctor."
+    )
+    if agenti_in_errore:
+        limiti += (
+            " Elenco parziale in questa scansione: posizione/i non "
+            "leggibile/i: " + ", ".join(agenti_in_errore) + "."
+        )
     return {
         "disponibile": bool(info.get("disponibile")),
         "numero_backup": len(backups) if info.get("disponibile") else None,
@@ -1779,6 +1796,8 @@ def diagnostica_backup(
             else None
         ),
         "posizioni_note": agenti,
+        "agenti_in_errore": agenti_in_errore,
+        "elenco_parziale": bool(agenti_in_errore),
         "retention": info.get("retention"),
         "ultimo_automatico_riuscito": info.get(
             "ultimo_automatico_riuscito"
@@ -1786,12 +1805,7 @@ def diagnostica_backup(
         "prossimo_automatico": info.get("prossimo_automatico"),
         "automatico_configurato": info.get("automatico_configurato"),
         "backup_cifrati": info.get("protetti"),
-        "limiti": (
-            "Home Assistant non espone se l'emergency kit e' stato "
-            "scaricato ne' dove si trova fisicamente una posizione "
-            "di rete: l'emergency kit va confermato nelle opzioni "
-            "di Home Doctor."
-        ),
+        "limiti": limiti,
     }
 
 
@@ -1861,17 +1875,43 @@ def detect_backup_problems(
         b for b in (info.get("backups") or []) if _parse_dt(b.get("date"))
     ]
     backups.sort(key=lambda b: _parse_dt(b["date"]), reverse=True)
+    agenti_in_errore = [
+        str(a) for a in (info.get("agenti_in_errore") or []) if a
+    ]
+    errori_esterni = [
+        a for a in agenti_in_errore if not _agente_locale(a)
+    ]
 
     if not backups:
-        aggiungi(
-            "assente",
-            "Nessun backup presente: configura il backup automatico "
-            "in Impostazioni → Sistema → Backup",
-            GRAVITA_ALTA,
-        )
+        if agenti_in_errore:
+            # Elenco vuoto ma posizioni non leggibili: non e' un
+            # "nessun backup" accertato, e' un limite di verifica.
+            aggiungi(
+                "non_verificabile",
+                "Elenco backup non leggibile per la/e posizione/i "
+                + ", ".join(agenti_in_errore)
+                + ": impossibile verificare se esistono copie. "
+                "Controlla la posizione in Impostazioni → Sistema "
+                "→ Backup (limite di verifica, non un backup "
+                "mancante accertato)",
+                GRAVITA_BASSA,
+            )
+        else:
+            aggiungi(
+                "assente",
+                "Nessun backup presente: configura il backup automatico "
+                "in Impostazioni → Sistema → Backup",
+                GRAVITA_ALTA,
+            )
     else:
         ultimo = backups[0]
+        # L'eta' si giudica sull'evidenza piu' recente: elenco
+        # copie o sensore ultimo automatico riuscito.
         eta = _eta_giorni(now, ultimo["date"])
+        eta_auto = _eta_giorni(
+            now, info.get("ultimo_automatico_riuscito"))
+        if eta_auto is not None and (eta is None or eta_auto < eta):
+            eta = eta_auto
         vecchio_segnalato = bool(
             max_age_days and eta is not None and eta > max_age_days
         )
@@ -1880,7 +1920,12 @@ def detect_backup_problems(
                 "vecchio",
                 f"Ultimo backup {_fmt_giorni(eta)} "
                 f"(soglia {max_age_days:g} giorni): controlla che il "
-                "backup automatico sia attivo e non stia fallendo",
+                "backup automatico sia attivo e non stia fallendo"
+                + (
+                    "; elenco parziale, posizione/i non leggibile/i: "
+                    + ", ".join(agenti_in_errore)
+                    if agenti_in_errore else ""
+                ),
                 GRAVITA_ALTA if eta > 2 * max_age_days else GRAVITA_MEDIA,
                 da_quando=ultimo["date"],
             )
@@ -1893,31 +1938,71 @@ def detect_backup_problems(
                 )
             ]
             if not fuori:
-                aggiungi(
-                    "solo_locale",
-                    "I backup esistono solo sul sistema stesso: se il "
-                    "disco si rompe li perdi insieme alla casa. "
-                    "Aggiungi una posizione esterna (es. Google Drive "
-                    "o NAS) in Impostazioni → Sistema → Backup",
-                    GRAVITA_MEDIA,
-                )
+                if errori_esterni:
+                    # La copia esterna potrebbe esistere sulla
+                    # posizione non leggibile: limite, non problema
+                    # accertato.
+                    aggiungi(
+                        "copia_esterna_non_verificabile",
+                        "Copia fuori dal sistema non verificabile: "
+                        "la/e posizione/i "
+                        + ", ".join(errori_esterni)
+                        + " non e' leggibile in questa scansione, "
+                        "quindi la copia esterna potrebbe esistere. "
+                        "Controlla in Impostazioni → Sistema → "
+                        "Backup",
+                        GRAVITA_BASSA,
+                    )
+                else:
+                    aggiungi(
+                        "solo_locale",
+                        "I backup esistono solo sul sistema stesso: se il "
+                        "disco si rompe li perdi insieme alla casa. "
+                        "Aggiungi una posizione esterna (es. Google Drive "
+                        "o NAS) in Impostazioni → Sistema → Backup",
+                        GRAVITA_MEDIA,
+                    )
             else:
                 eta_fuori = _eta_giorni(now, fuori[0]["date"])
+                # Se l'automatico scrive anche fuori dal sistema,
+                # l'ultimo automatico riuscito e' evidenza anche
+                # per l'eta' della copia esterna.
+                if eta_auto is not None and any(
+                    not _agente_locale(a)
+                    for a in (info.get("agenti_automatici") or [])
+                ) and (eta_fuori is None or eta_auto < eta_fuori):
+                    eta_fuori = eta_auto
                 if (
                     max_age_days
                     and not vecchio_segnalato
                     and eta_fuori is not None
                     and eta_fuori > max_age_days
                 ):
-                    aggiungi(
-                        "copia_esterna_vecchia",
-                        f"Ultima copia in una posizione diversa dal "
-                        f"sistema {_fmt_giorni(eta_fuori)} "
-                        f"(soglia {max_age_days:g} giorni): la copia "
-                        "esterna non si sta aggiornando",
-                        GRAVITA_MEDIA,
-                        da_quando=fuori[0]["date"],
-                    )
+                    if errori_esterni:
+                        aggiungi(
+                            "copia_esterna_non_verificabile",
+                            "Ultima copia esterna leggibile "
+                            f"{_fmt_giorni(eta_fuori)}, ma la/e "
+                            "posizione/i "
+                            + ", ".join(errori_esterni)
+                            + " non e' leggibile in questa "
+                            "scansione e potrebbe avere copie piu' "
+                            "recenti: copia esterna non "
+                            "verificabile. Controlla in "
+                            "Impostazioni → Sistema → Backup",
+                            GRAVITA_BASSA,
+                            da_quando=fuori[0]["date"],
+                        )
+                    else:
+                        aggiungi(
+                            "copia_esterna_vecchia",
+                            f"Ultima copia in una posizione diversa dal "
+                            f"sistema {_fmt_giorni(eta_fuori)} "
+                            f"(soglia {max_age_days:g} giorni): la copia "
+                            "esterna non si sta aggiornando",
+                            GRAVITA_MEDIA,
+                            da_quando=fuori[0]["date"],
+                        )
 
     if info.get("automatico_configurato") is False:
         aggiungi(
@@ -1992,6 +2077,12 @@ def estrai_retention(config: Any) -> dict[str, Any] | None:
             for item in node:
                 visita(item, profondita + 1)
 
+    # La retention globale (chiave in cima alla config) vince su
+    # quelle per-posizione; se e' vuota si ripiega su quelle.
+    if isinstance(config, dict) and isinstance(
+        config.get("retention"), dict
+    ):
+        trovate.append(config["retention"])
     visita(config, 0)
     for retention in trovate:
         copies = retention.get("copies")
@@ -2184,31 +2275,68 @@ def setup_checklist(
             "Impostazioni → Dispositivi e servizi → Home Doctor → "
             "Configura"))
     elif backup is not None:
+        azione_backup = "Impostazioni → Sistema → Backup"
+        automatico = backup.get("automatico_configurato")
         if not backup.get("disponibile"):
-            voci.append(_voce_setup(
-                "setup:backup:non_verificabile", "backup",
-                "Backup: stato",
-                "Stato backup non leggibile in questa scansione.",
-                "non_verificabile", GRAVITA_BASSA, "Home Doctor",
-                "Impostazioni → Sistema → Backup"))
+            if automatico is True:
+                # I sensori provano l'automatico attivo: resta
+                # non verificabile solo l'elenco copie/copia
+                # esterna, non tutto lo stato backup.
+                voci.append(_voce_setup(
+                    "setup:backup:automatico", "backup",
+                    "Backup: automatico",
+                    "Backup automatico attivo (prossimo backup "
+                    "programmato rilevato).",
+                    "ok", GRAVITA_BASSA, "Home Doctor",
+                    azione_backup))
+                voci.append(_voce_setup(
+                    "setup:backup:fuori_sistema", "backup",
+                    "Backup: copia fuori dal sistema",
+                    "Elenco copie non leggibile in questa "
+                    "scansione: la copia fuori dal sistema "
+                    "(es. Google Drive/NAS) non e' verificabile "
+                    "ora, ma potrebbe esistere.",
+                    "non_verificabile", GRAVITA_BASSA, "Home Doctor",
+                    azione_backup))
+            else:
+                voci.append(_voce_setup(
+                    "setup:backup:non_verificabile", "backup",
+                    "Backup: stato",
+                    "Stato backup non leggibile in questa scansione.",
+                    "non_verificabile", GRAVITA_BASSA, "Home Doctor",
+                    azione_backup))
         else:
-            automatico = backup.get("automatico_configurato")
             if automatico is False:
                 voci.append(_voce_setup(
                     "setup:backup:automatico", "backup",
                     "Backup: automatico",
                     "Backup automatico non configurato/attivo.",
                     "da_configurare", GRAVITA_ALTA, "Home Doctor",
-                    "Impostazioni → Sistema → Backup"))
+                    azione_backup))
             elif automatico is True:
                 voci.append(_voce_setup(
                     "setup:backup:automatico", "backup",
                     "Backup: automatico", "Backup automatico attivo.",
                     "ok", GRAVITA_BASSA, "Home Doctor",
-                    "Impostazioni → Sistema → Backup"))
+                    azione_backup))
             posizioni = backup.get("posizioni_note") or []
             fuori = backup.get("ultima_copia_altra_posizione")
-            if posizioni and not fuori:
+            errori_esterni = [
+                str(a)
+                for a in (backup.get("agenti_in_errore") or [])
+                if a and not _agente_locale(a)
+            ]
+            if posizioni and not fuori and errori_esterni:
+                voci.append(_voce_setup(
+                    "setup:backup:fuori_sistema", "backup",
+                    "Backup: copia fuori dal sistema",
+                    "Posizione/i non leggibile/i in questa "
+                    "scansione (" + ", ".join(errori_esterni) +
+                    "): la copia fuori dal sistema potrebbe "
+                    "esistere, non e' verificabile ora.",
+                    "non_verificabile", GRAVITA_BASSA, "Home Doctor",
+                    azione_backup))
+            elif posizioni and not fuori:
                 voci.append(_voce_setup(
                     "setup:backup:fuori_sistema", "backup",
                     "Backup: copia fuori dal sistema",
@@ -2216,14 +2344,14 @@ def setup_checklist(
                     "Drive/NAS) rilevata: attiva la posizione nelle "
                     "impostazioni backup.",
                     "da_configurare", GRAVITA_MEDIA, "Home Doctor",
-                    "Impostazioni → Sistema → Backup"))
+                    azione_backup))
             elif fuori:
                 voci.append(_voce_setup(
                     "setup:backup:fuori_sistema", "backup",
                     "Backup: copia fuori dal sistema",
                     "Copia fuori dal sistema presente.",
                     "ok", GRAVITA_BASSA, "Home Doctor",
-                    "Impostazioni → Sistema → Backup"))
+                    azione_backup))
     ordine = {"da_configurare": 0, "non_verificabile": 1, "ok": 2}
     voci.sort(key=lambda v: (ordine.get(v["stato"], 3),
                              _GRAVITA_ORDER.get(v["gravita"], 3),

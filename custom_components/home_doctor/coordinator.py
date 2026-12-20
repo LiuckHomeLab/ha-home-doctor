@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import datetime
 import json
@@ -754,7 +755,7 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
         return trovati
 
-    def _collect_backup_info(
+    async def _async_collect_backup_info(
         self, states: list[dict[str, Any]]
     ) -> dict[str, Any]:
         """Stato backup da manager HA + sensori backup (difensivo).
@@ -762,11 +763,23 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Ogni campo non rilevabile resta None: la logica in checks.py
         dichiara il limite invece di inventare dati. Da chiamare
         solo a HA completamente avviato.
+
+        API reale del manager (HA 2025.1+): l'elenco si ottiene con
+        ``await manager.async_get_backups()`` che restituisce
+        ``(backups, agent_errors)``; le posizioni sono in
+        ``manager.backup_agents`` e la configurazione in
+        ``manager.config.data``. Non esistono attributi sincroni
+        ``manager.backups``/``manager.agents``: cercarli rendeva il
+        controllo sempre "non verificabile" anche con backup sani.
+        Gli errori per singola posizione (es. Google Drive non
+        raggiungibile) restano distinti dai problemi veri.
         """
         info: dict[str, Any] = {
             "disponibile": False,
             "backups": [],
             "agenti": [],
+            "agenti_automatici": [],
+            "agenti_in_errore": [],
             "retention": None,
             "ultimo_automatico_riuscito": None,
             "prossimo_automatico": None,
@@ -776,7 +789,8 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "protetti": None,
         }
         # Sensori/evento dell'integrazione backup integrata: utili
-        # anche se il manager non fosse leggibile.
+        # anche se il manager non fosse leggibile. L'entity_id
+        # dell'evento e' localizzato (it: backup_automatico).
         for state in states:
             entity_id = state["entity_id"]
             valore = state.get("state")
@@ -787,9 +801,9 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             elif entity_id.endswith("next_scheduled_automatic_backup"):
                 if valore not in (None, "unknown", "unavailable"):
                     info["prossimo_automatico"] = valore
-            elif entity_id == "event.backup_automatic_backup" or (
-                entity_id.startswith("event.")
-                and entity_id.endswith("automatic_backup")
+            elif entity_id.startswith("event.") and (
+                entity_id.endswith("automatic_backup")
+                or entity_id.endswith("backup_automatico")
             ):
                 info["evento_tipo"] = attrs.get("event_type")
                 info["motivo_fallimento"] = attrs.get("failed_reason")
@@ -804,27 +818,105 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("Manager backup non leggibile", exc_info=True)
             return info
 
-        backups_raw = getattr(manager, "backups", None)
+        agenti_noti: set[str] = set()
+        protetti_visti: list[bool] = []
+
+        # Posizioni note/configurate (backup_agents: dict id->agent).
+        agents_raw = getattr(manager, "backup_agents", None)
+        if agents_raw is None:
+            agents_raw = getattr(manager, "agents", None)
+        if isinstance(agents_raw, dict):
+            agenti_noti.update(str(a) for a in agents_raw)
+        elif isinstance(agents_raw, (list, tuple)):
+            for agent in agents_raw:
+                domain = getattr(agent, "domain", None)
+                unique_id = getattr(agent, "unique_id", None)
+                agent_id = getattr(agent, "agent_id", None) or getattr(
+                    agent, "id", None
+                ) or (
+                    f"{domain}.{unique_id}" if domain and unique_id else None
+                )
+                if agent_id:
+                    agenti_noti.add(str(agent_id))
+
+        # Configurazione: retention, cifratura per posizione e
+        # backup automatico configurato. Letta anche se l'elenco
+        # copie fallisce: sono fatti distinti dal limite di verifica.
+        config_raw = getattr(manager, "config", None)
+        if config_raw is not None and hasattr(config_raw, "data"):
+            config_raw = config_raw.data
+        plain = self._plain_backup_config(config_raw)
+        if isinstance(plain, dict):
+            info["retention"] = estrai_retention(plain)
+            agenti_cfg = plain.get("agents")
+            if isinstance(agenti_cfg, dict):
+                agenti_noti.update(str(a) for a in agenti_cfg)
+            create_backup = plain.get("create_backup")
+            if isinstance(create_backup, dict):
+                for agent_id in create_backup.get("agent_ids") or []:
+                    agenti_noti.add(str(agent_id))
+                    info["agenti_automatici"].append(str(agent_id))
+            for valore in self._find_backup_value(plain, {"protected"}):
+                if isinstance(valore, bool):
+                    protetti_visti.append(valore)
+            if info["automatico_configurato"] is None:
+                for valore in self._find_backup_value(
+                    plain,
+                    {"automatic_backups_configured",
+                     "automatic_backup_enabled"},
+                ):
+                    if isinstance(valore, bool):
+                        info["automatico_configurato"] = valore
+                        break
+            if not info["ultimo_automatico_riuscito"]:
+                ultimo_cfg = plain.get("last_completed_automatic_backup")
+                if ultimo_cfg:
+                    info["ultimo_automatico_riuscito"] = ultimo_cfg
+        info["agenti"] = sorted(agenti_noti)
+        if protetti_visti:
+            info["protetti"] = any(protetti_visti)
+
+        # Elenco copie: async, con errori per singola posizione.
+        backups_raw: Any = None
+        agent_errors: Any = {}
+        get_backups = getattr(manager, "async_get_backups", None)
+        if callable(get_backups):
+            try:
+                result = await asyncio.wait_for(get_backups(), timeout=30)
+            except Exception:  # noqa: BLE001 - limite di verifica
+                _LOGGER.debug(
+                    "Elenco backup non leggibile", exc_info=True
+                )
+                return info
+            if isinstance(result, tuple) and len(result) == 2:
+                backups_raw, agent_errors = result
+            else:
+                backups_raw = result
+        else:
+            # Forme vecchie/alternative del manager, se mai esistite.
+            backups_raw = getattr(manager, "backups", None)
         if isinstance(backups_raw, dict):
             backups_raw = list(backups_raw.values())
         if not isinstance(backups_raw, (list, tuple)):
             return info
         info["disponibile"] = True
+        if isinstance(agent_errors, dict):
+            info["agenti_in_errore"] = sorted(
+                str(a) for a in agent_errors
+            )
 
-        agenti_noti: set[str] = set()
-        protetti_visti: list[bool] = []
         for backup in backups_raw:
             def campo(nome: str, _b: Any = backup) -> Any:
                 if isinstance(_b, dict):
                     return _b.get(nome)
                 return getattr(_b, nome, None)
 
-            agents_raw = campo("agents") or {}
-            if isinstance(agents_raw, dict):
-                agent_ids = [str(a) for a in agents_raw]
-                copie = list(agents_raw.values())
-            elif isinstance(agents_raw, (list, tuple, set)):
-                agent_ids = [str(a) for a in agents_raw]
+            agents_copia = campo("agents") or {}
+            if isinstance(agents_copia, dict):
+                agent_ids = [str(a) for a in agents_copia]
+                copie = list(agents_copia.values())
+            elif isinstance(agents_copia, (list, tuple, set)):
+                agent_ids = [str(a) for a in agents_copia]
                 copie = []
             else:
                 agent_ids, copie = [], []
@@ -847,40 +939,7 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "protected": protected,
                 }
             )
-
-        agents_raw = getattr(manager, "agents", None)
-        if isinstance(agents_raw, dict):
-            agenti_noti.update(str(a) for a in agents_raw)
-        elif isinstance(agents_raw, (list, tuple)):
-            for agent in agents_raw:
-                domain = getattr(agent, "domain", None)
-                unique_id = getattr(agent, "unique_id", None)
-                agent_id = getattr(agent, "id", None) or (
-                    f"{domain}.{unique_id}" if domain and unique_id else None
-                )
-                if agent_id:
-                    agenti_noti.add(str(agent_id))
         info["agenti"] = sorted(agenti_noti)
-
-        config_raw = getattr(manager, "config", None)
-        if config_raw is not None and hasattr(config_raw, "data"):
-            config_raw = config_raw.data
-        plain = self._plain_backup_config(config_raw)
-        if plain is not None:
-            info["retention"] = estrai_retention(plain)
-            for valore in self._find_backup_value(plain, {"protected"}):
-                if isinstance(valore, bool):
-                    protetti_visti.append(valore)
-            if info["automatico_configurato"] is None:
-                for valore in self._find_backup_value(
-                    plain, {"automatic_backup_enabled", "schedule"}
-                ):
-                    if isinstance(valore, bool):
-                        info["automatico_configurato"] = valore
-                        break
-                    if valore:
-                        info["automatico_configurato"] = True
-                        break
         if protetti_visti:
             info["protetti"] = any(protetti_visti)
         return info
@@ -1150,7 +1209,7 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             CONF_BACKUP_ENABLED, DEFAULT_BACKUP_ENABLED
         ):
             try:
-                raccolte = self._collect_backup_info(states)
+                raccolte = await self._async_collect_backup_info(states)
                 problems += detect_backup_problems(
                     raccolte,
                     now,

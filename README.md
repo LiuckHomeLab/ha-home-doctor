@@ -247,7 +247,10 @@ riavvii successivi.
   modo, una posizione di rete (NAS) conta come copia fuori dal
   sistema, ma Home Doctor non sa dove si trova fisicamente. Se
   retention o stato backup non sono leggibili dall'API, vengono
-  dichiarati come non verificabili invece di essere stimati.
+  dichiarati come non verificabili invece di essere stimati. Se una
+  singola posizione (es. Google Drive) non è leggibile in una
+  scansione, la copia esterna risulta "non verificabile" (gravità
+  bassa), non "solo locale" o "nessun backup" come fatto accertato.
 
 - Il controllo dei riferimenti rotti legge `automations.yaml`:
   copre le automazioni create da interfaccia o in quel file, **non**

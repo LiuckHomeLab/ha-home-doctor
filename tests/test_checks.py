@@ -861,6 +861,60 @@ def main():
         "copies": None, "days": 14}
     assert checks.estrai_retention({"agents": {}}) is None
     assert checks.estrai_retention(None) is None
+    # retention globale vince su quella per-posizione; se globale
+    # vuota si ripiega su quella per-posizione
+    assert checks.estrai_retention({
+        "agents": {"google_drive.abc": {
+            "protected": True,
+            "retention": {"copies": 3, "days": None}}},
+        "retention": {"copies": 7, "days": None}}) == {
+        "copies": 7, "days": None}
+    assert checks.estrai_retention({
+        "agents": {"google_drive.abc": {
+            "protected": True,
+            "retention": {"copies": 3, "days": None}}},
+        "retention": {"copies": None, "days": None}}) == {
+        "copies": 3, "days": None}
+
+    # --- errori per posizione: limite di verifica, non problema ---
+    # Drive non leggibile e nessuna copia esterna vista: NON
+    # "solo locale", ma non verificabile lieve
+    probs = checks.detect_backup_problems(
+        backup_info(backups=solo_locale["backups"],
+                    agenti_in_errore=["google_drive.abc"]),
+        NOW, emergency_kit_confirmed=True)
+    assert [(p["key"], p["gravita"]) for p in probs] == [
+        ("backup:copia_esterna_non_verificabile", "bassa")]
+    # elenco vuoto ma posizione in errore: NON "nessun backup"
+    probs = checks.detect_backup_problems(
+        backup_info(agenti_in_errore=["google_drive.abc"]),
+        NOW, emergency_kit_confirmed=True)
+    assert [(p["key"], p["gravita"]) for p in probs] == [
+        ("backup:non_verificabile", "bassa")]
+    # copia esterna leggibile vecchia + Drive in errore: limite
+    probs = checks.detect_backup_problems(
+        backup_info(backups=[
+            {"date": giorni_fa(1), "agents": ["backup.local"]},
+            {"date": giorni_fa(9), "agents": ["google_drive.abc"]},
+        ], agenti_in_errore=["google_drive.abc"]),
+        NOW, emergency_kit_confirmed=True)
+    assert [(p["key"], p["gravita"]) for p in probs] == [
+        ("backup:copia_esterna_non_verificabile", "bassa")]
+    # elenco vecchio ma sensore automatico recente: nessun falso
+    # "vecchio" (evidenza piu' recente vince)
+    assert checks.detect_backup_problems(
+        backup_info(backups=vecchio["backups"],
+                    ultimo_automatico_riuscito=giorni_fa(1),
+                    agenti_automatici=["backup.local",
+                                       "google_drive.abc"]),
+        NOW, emergency_kit_confirmed=True) == []
+    # diagnostica dichiara elenco parziale e posizioni in errore
+    diag = checks.diagnostica_backup(
+        backup_info(backups=sano["backups"],
+                    agenti_in_errore=["google_drive.abc"]), NOW)
+    assert diag["agenti_in_errore"] == ["google_drive.abc"]
+    assert diag["elenco_parziale"] is True
+    assert "google_drive.abc" in diag["limiti"]
 
 
     # --- setup guidato ---
@@ -911,6 +965,27 @@ def main():
     # controllo backup spento dichiarato, nessun dato inventato
     voci2 = checks.setup_checklist([], NOW, backup_controllo_attivo=False)
     assert [v["key"] for v in voci2] == ["setup:backup:controllo_spento"]
+    # elenco non leggibile ma automatico provato dai sensori:
+    # automatico ok, solo copia esterna non verificabile
+    voci3 = checks.setup_checklist([], NOW, backup={
+        "disponibile": False, "automatico_configurato": True,
+        "posizioni_note": [], "ultima_copia_altra_posizione": None})
+    per_key3 = {v["key"]: v for v in voci3}
+    assert per_key3["setup:backup:automatico"]["stato"] == "ok"
+    assert per_key3["setup:backup:fuori_sistema"]["stato"] == \
+        "non_verificabile"
+    assert "setup:backup:non_verificabile" not in per_key3
+    # Drive in errore: copia esterna non verificabile, non da
+    # configurare
+    voci4 = checks.setup_checklist([], NOW, backup={
+        "disponibile": True, "automatico_configurato": True,
+        "posizioni_note": ["backup.local", "google_drive.abc"],
+        "agenti_in_errore": ["google_drive.abc"],
+        "ultima_copia_altra_posizione": None})
+    per_key4 = {v["key"]: v for v in voci4}
+    assert per_key4["setup:backup:fuori_sistema"]["stato"] == \
+        "non_verificabile"
+    assert per_key4["setup:backup:automatico"]["stato"] == "ok"
 
     # --- health check ---
     esito = checks.health_check(
