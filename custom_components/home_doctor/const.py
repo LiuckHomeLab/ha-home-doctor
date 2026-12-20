@@ -75,11 +75,12 @@ DEFAULT_HEALTH_CHECK_ENABLED = True
 PANEL_URL_PATH = "home-doctor"
 PANEL_TITLE = "Home Doctor"
 PANEL_ICON = "mdi:stethoscope"
-PANEL_ELEMENT = "home-doctor-panel"
 FRONTEND_URL = "/home_doctor"
 CARD_URL = "/home_doctor/home-doctor-card.js"
 PANEL_URL = "/home_doctor/home-doctor-panel.js"
-FRONTEND_VERSION = "0.10.1"
+FRONTEND_VERSION = "0.10.2"
+# Tag versionato: bypassa la classe vecchia gia' registrata nella sessione frontend.
+PANEL_ELEMENT = f"home-doctor-panel-{FRONTEND_VERSION.replace('.', '-')}"
 
 NOTIFY_TITLE = "🩺 Home Doctor"
 
