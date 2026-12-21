@@ -1,4 +1,4 @@
-// Home Doctor Card v0.10.3 — riepilogo salute casa per le dashboard.
+// Home Doctor Card v0.10.4 — riepilogo salute casa per le dashboard.
 // Configurazione:
 //   type: custom:home-doctor-card
 //   entity: sensor.home_doctor_problemi   # opzionale
@@ -59,8 +59,13 @@ class HomeDoctorCard extends HTMLElement {
     this._lastRender = "";
   }
 
+  static getConfigElement() {
+    return document.createElement("home-doctor-card-editor");
+  }
+
+  // Stub minimo: senza entity la card trova da sola il sensore problemi.
   static getStubConfig() {
-    return {};
+    return { title: "Home Doctor" };
   }
 
   setConfig(config) {
@@ -201,14 +206,81 @@ class HomeDoctorCard extends HTMLElement {
   }
 }
 
+// Editor visivo (getConfigElement): opzioni reali della card via ha-form.
+// Chiavi non gestite (es. type, grid_options, chiavi future/YAML) sono
+// preservate; valori vuoti o uguali al default vengono rimossi dalla
+// configurazione, cosi' resta pulita e il default continua ad applicarsi.
+const HD_EDITOR_SCHEMA = [
+  { name: "title", label: "Titolo", default: "Home Doctor",
+    selector: { text: {} } },
+  { name: "entity",
+    label: "Sensore problemi (vuoto = trovato automaticamente)",
+    selector: { entity: { domain: "sensor" } } },
+];
+function hdEditorData(config) {
+  const data = { ...(config || {}) };
+  for (const f of HD_EDITOR_SCHEMA)
+    if (data[f.name] === undefined && f.default !== undefined)
+      data[f.name] = f.default;
+  return data;
+}
+function hdCleanConfig(config, value) {
+  const out = { ...(config || {}) };
+  for (const f of HD_EDITOR_SCHEMA) {
+    let v = value ? value[f.name] : undefined;
+    if (v === "" || v === null || v === undefined) { delete out[f.name]; continue; }
+    if (f.selector && f.selector.number) v = Number(v);
+    if (f.default !== undefined && v === f.default) { delete out[f.name]; continue; }
+    out[f.name] = v;
+  }
+  return out;
+}
+class HomeDoctorCardEditor extends HTMLElement {
+  setConfig(config) {
+    const next = { ...(config || {}) };
+    // Lovelace richiama setConfig con la config appena emessa da noi:
+    // non ricostruire il form (perderebbe il focus).
+    if (this._rendered &&
+        JSON.stringify(next) === JSON.stringify(this._config)) return;
+    this._config = next;
+    this._render();
+  }
+  set hass(hass) {
+    this._hass = hass;
+    const form = this.querySelector("ha-form");
+    if (form) form.hass = hass;
+  }
+  _render() {
+    this._rendered = true;
+    this.innerHTML = `<div style="display:grid;gap:12px;padding:8px 0">
+      <div style="color:var(--secondary-text-color);font-size:.9em">Controlli, soglie e problemi ignorati si configurano nel pannello Home Doctor, non nella card.</div>
+    </div>`;
+    const form = document.createElement("ha-form");
+    form.hass = this._hass;
+    form.data = hdEditorData(this._config);
+    form.schema = HD_EDITOR_SCHEMA;
+    form.computeLabel = field => field.label || field.name;
+    form.addEventListener("value-changed", ev => {
+      const config = hdCleanConfig(this._config, ev.detail.value);
+      this._config = config;
+      this.dispatchEvent(new CustomEvent("config-changed", {
+        detail: { config }, bubbles: true, composed: true,
+      }));
+    });
+    this.firstElementChild.appendChild(form);
+  }
+}
+if (!customElements.get("home-doctor-card-editor"))
+  customElements.define("home-doctor-card-editor", HomeDoctorCardEditor);
 if (!customElements.get("home-doctor-card"))
   customElements.define("home-doctor-card", HomeDoctorCard);
 
 window.customCards = window.customCards || [];
-window.customCards.push({
-  type: "home-doctor-card",
-  name: "Home Doctor",
-  description:
-    "Punteggio salute casa e riepilogo problemi (integrazione Home Doctor).",
-  preview: false,
-});
+if (!window.customCards.some((c) => c.type === "home-doctor-card"))
+  window.customCards.push({
+    type: "home-doctor-card",
+    name: "Home Doctor",
+    description:
+      "Punteggio salute casa e riepilogo problemi per categoria; tocco per aprire il pannello.",
+    preview: true,
+  });

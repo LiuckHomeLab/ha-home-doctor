@@ -1,4 +1,4 @@
-// Home Doctor Panel v0.10.3 — pannello sidebar incluso nell'integrazione.
+// Home Doctor Panel v0.10.4 — pannello sidebar incluso nell'integrazione.
 // Punteggio salute casa con storico, card per categoria cliccabili,
 // filtri per gravità, ricerca, problemi come card raggruppate per tipo,
 // azioni rapide (apri entità/automazione, disattiva), problemi ignorati
@@ -1642,6 +1642,6 @@ class HomeDoctorPanel extends HTMLElement {
   }
 }
 
-const PANEL_TAG = "home-doctor-panel-0-10-3";
+const PANEL_TAG = "home-doctor-panel-0-10-4";
 if (!customElements.get(PANEL_TAG))
   customElements.define(PANEL_TAG, HomeDoctorPanel);

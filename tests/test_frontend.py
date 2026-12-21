@@ -113,6 +113,19 @@ def main():
     assert "automatic_backups_configured" in coord
     assert "backup_automatico" in coord  # evento localizzato it
 
+    # Editor visivo card + selettore con anteprima e stub sensato.
+    assert "static getConfigElement()" in card
+    assert 'document.createElement("home-doctor-card-editor")' in card
+    assert 'customElements.define("home-doctor-card-editor"' in card
+    for campo in ("title", "entity"):
+        assert f'name: "{campo}"' in card, campo
+    assert "{ ...(config || {}) }" in card  # chiavi ignote preservate
+    assert "delete out[f.name]" in card     # vuoti/default rimossi
+    assert "preview: true" in card
+    assert 'name: "Home Doctor"' in card
+    assert 'return { title: "Home Doctor" };' in card
+    assert 'customCards.some((c) => c.type === "home-doctor-card")' in card
+
     print(f"OK: frontend/setup-health v{version} coerenti")
 
 

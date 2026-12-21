@@ -142,7 +142,8 @@ type: custom:home-doctor-card
 
 Senza `entity` la card usa il nome predefinito e, se assente, trova da
 sola il sensore anche con prefisso dispositivo. Toccarla apre il
-pannello.
+pannello. Compare nel selettore card con anteprima e ha un editor
+visivo per titolo ed entity opzionale.
 
 ## Installazione
 
