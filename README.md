@@ -1,5 +1,7 @@
 # Home Doctor — integrazione Home Assistant
 
+![Home Doctor](custom_components/home_doctor/brand/logo.png)
+
 Il dottore della casa: controlla la salute del tuo Home Assistant e
 segnala **cosa non sta andando**, prima che tu lo scopra per caso.
 

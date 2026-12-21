@@ -1,4 +1,4 @@
-// Home Doctor Panel v0.10.2 — pannello sidebar incluso nell'integrazione.
+// Home Doctor Panel v0.10.3 — pannello sidebar incluso nell'integrazione.
 // Punteggio salute casa con storico, card per categoria cliccabili,
 // filtri per gravità, ricerca, problemi come card raggruppate per tipo,
 // azioni rapide (apri entità/automazione, disattiva), problemi ignorati
@@ -10,6 +10,9 @@
 // "health_check"), trovato per nome predefinito, suffisso o attributi;
 // si aggiorna a ogni cambio senza perdere filtri, ricerca o sezioni
 // aperte/chiuse.
+
+// Logo Habix v4 (cuore + battito) inline: niente richieste extra, nitido a ogni zoom.
+const HD_LOGO_SVG = `<svg width="56" height="56" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><defs><linearGradient id="hd-logo-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1b7dc1"/><stop offset="1" stop-color="#504cba"/></linearGradient></defs><path d="M32 56C15 43 9 33 9 22 9 13.5 15 7 22 7c4.5 0 8 2.5 10 6 2-3.5 5.5-6 10-6 7 0 13 6.5 13 15 0 11-6 21-23 34Z" fill="none" stroke="url(#hd-logo-grad)" stroke-width="6" stroke-linejoin="round"/><path d="M13 31h10l4.5-10L34 42l4-11h13" fill="none" stroke="#f5b301" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 const CATEGORIE = [
   {
@@ -996,7 +999,7 @@ class HomeDoctorPanel extends HTMLElement {
     const el = this.shadowRoot.querySelector("#hero");
     if (!sensor) {
       el.innerHTML = `
-        <div class="hero-icon"><ha-icon icon="mdi:stethoscope"></ha-icon></div>
+        <div class="hero-icon">${HD_LOGO_SVG}</div>
         <div class="hero-texts">
           <h1>Home Doctor</h1>
           <p class="frase">Sensore non trovato</p>
@@ -1424,7 +1427,7 @@ class HomeDoctorPanel extends HTMLElement {
       .ring-num { position: absolute; inset: 0; display: flex;
         align-items: center; justify-content: center;
         font-size: 28px; font-weight: 700; }
-      .hero-icon { --mdc-icon-size: 48px; color: var(--primary-color); }
+      .hero-icon { display: flex; flex: 0 0 auto; }
       .hero-texts { flex: 1 1 200px; min-width: 0; }
       .hero h1 { margin: 0; font-size: 24px; font-weight: 700; }
       .frase { margin: 4px 0 0; font-size: 18px; font-weight: 600; }
@@ -1639,6 +1642,6 @@ class HomeDoctorPanel extends HTMLElement {
   }
 }
 
-const PANEL_TAG = "home-doctor-panel-0-10-2";
+const PANEL_TAG = "home-doctor-panel-0-10-3";
 if (!customElements.get(PANEL_TAG))
   customElements.define(PANEL_TAG, HomeDoctorPanel);
