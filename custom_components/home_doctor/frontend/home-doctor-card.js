@@ -1,4 +1,4 @@
-// Home Doctor Card v0.10.5 — riepilogo salute casa per le dashboard.
+// Home Doctor Card v0.10.6 — riepilogo salute casa per le dashboard.
 // Configurazione:
 //   type: custom:home-doctor-card
 //   entity: sensor.home_doctor_problemi   # opzionale
@@ -116,12 +116,12 @@ class HomeDoctorCard extends HTMLElement {
       : null;
     const colore =
       punteggio === null
-        ? "var(--disabled-text-color, #9e9e9e)"
+        ? "#7D838A"
         : punteggio >= 90
-          ? "var(--success-color, #43a047)"
+          ? "#34D399"
           : punteggio >= 60
-            ? "var(--warning-color, #ffa600)"
-            : "var(--error-color, #db4437)";
+            ? "#FBBF24"
+            : "#F87171";
     const frase = !sensor
       ? "Sensore non trovato"
       : totale === 0 || punteggio >= 90
@@ -143,7 +143,9 @@ class HomeDoctorCard extends HTMLElement {
     }).join("");
     const html = `
       <style>
-        ha-card { padding: 16px; cursor: pointer; }
+        ha-card { padding: 16px; cursor: pointer; color-scheme: dark;
+          background: #1B1C1E; color: #F5F5F5;
+          border: 1px solid rgba(255,255,255,.09); border-radius: 18px; }
         .head { display: flex; align-items: center; gap: 16px; }
         .ring { position: relative; width: 64px; height: 64px; flex: 0 0 auto; }
         .ring-num { position: absolute; inset: 0; display: flex;
@@ -151,20 +153,20 @@ class HomeDoctorCard extends HTMLElement {
           font-size: 21px; font-weight: 700; }
         .texts { min-width: 0; flex: 1; }
         .title { font-size: 15px; font-weight: 700;
-          color: var(--primary-text-color); }
+          color: #F5F5F5; }
         .frase { font-size: 15px; font-weight: 600; }
-        .sub { font-size: 13px; color: var(--secondary-text-color); }
+        .sub { font-size: 13px; color: #A8ADB3; }
         .categorie { display: grid;
           grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
           gap: 8px; margin-top: 14px; }
         .cat { display: flex; flex-direction: column; align-items: center;
           gap: 1px; padding: 10px 4px; border-radius: 12px;
-          background: var(--secondary-background-color, rgba(127,127,127,.08));
-          color: var(--primary-text-color); }
-        .cat ha-icon { --mdc-icon-size: 22px; color: var(--secondary-text-color); }
+          background: #232527;
+          color: #F5F5F5; }
+        .cat ha-icon { --mdc-icon-size: 22px; color: #A8ADB3; }
         .cat-num { font-size: 19px; font-weight: 700; line-height: 1.15; }
         .cat-label { font-size: 11.5px; font-weight: 600; text-align: center;
-          overflow-wrap: anywhere; color: var(--secondary-text-color); }
+          overflow-wrap: anywhere; color: #A8ADB3; }
         .cat.vuota { opacity: .5; }
       </style>
       <ha-card>
@@ -172,7 +174,7 @@ class HomeDoctorCard extends HTMLElement {
           <div class="ring">
             <svg viewBox="0 0 64 64" width="64" height="64">
               <circle cx="32" cy="32" r="${raggio}" fill="none"
-                stroke="var(--divider-color)" stroke-width="6"></circle>
+                stroke="rgba(255,255,255,.09)" stroke-width="6"></circle>
               <circle cx="32" cy="32" r="${raggio}" fill="none"
                 stroke="${colore}" stroke-width="6" stroke-linecap="round"
                 stroke-dasharray="${arco.toFixed(1)} ${circonferenza.toFixed(1)}"
@@ -253,7 +255,7 @@ class HomeDoctorCardEditor extends HTMLElement {
   _render() {
     this._rendered = true;
     this.innerHTML = `<div style="display:grid;gap:12px;padding:8px 0">
-      <div style="color:var(--secondary-text-color);font-size:.9em">Controlli, soglie e problemi ignorati si configurano nel pannello Home Doctor, non nella card.</div>
+      <div style="color:#A8ADB3;font-size:.9em">Controlli, soglie e problemi ignorati si configurano nel pannello Home Doctor, non nella card.</div>
     </div>`;
     const form = document.createElement("ha-form");
     form.hass = this._hass;

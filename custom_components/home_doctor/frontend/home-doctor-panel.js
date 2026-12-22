@@ -1,4 +1,4 @@
-// Home Doctor Panel v0.10.5 — pannello sidebar incluso nell'integrazione.
+// Home Doctor Panel v0.10.6 — pannello sidebar incluso nell'integrazione.
 // Punteggio salute casa con storico, card per categoria cliccabili,
 // filtri per gravità, ricerca, problemi come card raggruppate per tipo,
 // azioni rapide (apri entità/automazione, disattiva), problemi ignorati
@@ -19,21 +19,21 @@ const CATEGORIE = [
     id: "offline",
     label: "Offline",
     icon: "mdi:wifi-off",
-    color: "var(--error-color, #db4437)",
+    color: "#F87171",
     tipi: ["unavailable", "unknown"],
   },
   {
     id: "batterie",
     label: "Batterie",
     icon: "mdi:battery-alert-variant-outline",
-    color: "var(--warning-color, #ffa600)",
+    color: "#FBBF24",
     tipi: ["battery_low", "battery_draining"],
   },
   {
     id: "automazioni",
     label: "Automazioni",
     icon: "mdi:robot-off-outline",
-    color: "var(--info-color, #039be5)",
+    color: "#6FA8BB",
     tipi: [
       "automation_unavailable",
       "broken_reference",
@@ -45,14 +45,14 @@ const CATEGORIE = [
     id: "sistema",
     label: "Sistema",
     icon: "mdi:cog-outline",
-    color: "var(--primary-color, #03a9f4)",
+    color: "#6FA8BB",
     tipi: ["setup_incompleto", "health_check", "backup", "system_resource", "integration_error", "integration_unused", "marketplace_unused", "update_pending"],
   },
   {
     id: "fantasmi",
     label: "Fantasmi",
     icon: "mdi:ghost-outline",
-    color: "var(--disabled-text-color, #9e9e9e)",
+    color: "#7D838A",
     tipi: ["ghost"],
   },
 ];
@@ -163,9 +163,9 @@ const TIPI = {
 
 const ORDINE_TIPI = Object.keys(TIPI);
 const GRAVITA = {
-  alta: { label: "Alta", color: "var(--error-color, #db4437)" },
-  media: { label: "Media", color: "var(--warning-color, #ffa600)" },
-  bassa: { label: "Bassa", color: "var(--disabled-text-color, #9e9e9e)" },
+  alta: { label: "Alta", color: "#F87171" },
+  media: { label: "Media", color: "#FBBF24" },
+  bassa: { label: "Bassa", color: "#7D838A" },
 };
 
 function escapeHtml(value) {
@@ -195,9 +195,9 @@ function fraseSalute(punteggio, totale) {
 }
 
 function coloreSalute(punteggio) {
-  if (punteggio >= 90) return "var(--success-color, #43a047)";
-  if (punteggio >= 60) return "var(--warning-color, #ffa600)";
-  return "var(--error-color, #db4437)";
+  if (punteggio >= 90) return "#34D399";
+  if (punteggio >= 60) return "#FBBF24";
+  return "#F87171";
 }
 
 function daQuando(iso) {
@@ -850,7 +850,7 @@ class HomeDoctorPanel extends HTMLElement {
       `<span><i style="background:${x.colore}"></i>${x.label}</span>`).join("");
     return `<div class="card sistema-card"><strong>${titolo}</strong>
       <svg class="sistema-graph" viewBox="0 0 ${W} ${H}" role="img" aria-label="${titolo}, ultime 24 ore, massimo ${max}">
-        <line x1="${PAD}" y1="${H - PAD}" x2="${W - PAD}" y2="${H - PAD}" stroke="var(--divider-color)"/>
+        <line x1="${PAD}" y1="${H - PAD}" x2="${W - PAD}" y2="${H - PAD}" stroke="rgba(255,255,255,.09)"/>
         ${paths}</svg>
       <div class="sistema-legenda">${legenda}<span>max ${max}</span></div></div>`;
   }
@@ -862,9 +862,9 @@ class HomeDoctorPanel extends HTMLElement {
       <div class="gauge-vuoto">—</div><div class="gauge-nome">${label}</div>
       <div class="gauge-stato neutro">Sensore non trovato</div></div>`;
     const pct = Math.max(0, Math.min(100, valore));
-    const colore = valore >= rosso ? "var(--error-color, #db4437)"
-      : valore >= giallo ? "var(--warning-color, #ffa600)"
-      : "var(--success-color, #43a047)";
+    const colore = valore >= rosso ? "#F87171"
+      : valore >= giallo ? "#FBBF24"
+      : "#34D399";
     const stato = valore >= rosso ? "Critico" : valore >= giallo ? "Da guardare" : "Nella norma";
     const r = 42, cx = 50, cy = 50;
     const a = Math.PI * (1 - pct / 100);
@@ -875,7 +875,7 @@ class HomeDoctorPanel extends HTMLElement {
     return `<div class="card sistema-card gauge-card">
       <svg viewBox="0 0 100 58" class="sistema-graph" role="img" aria-label="${label} ${testo}, ${stato}">
         <path d="M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}" fill="none"
-          stroke="var(--divider-color)" stroke-width="9" stroke-linecap="round"/>${arco}</svg>
+          stroke="rgba(255,255,255,.09)" stroke-width="9" stroke-linecap="round"/>${arco}</svg>
       <div class="gauge-valore">${testo}</div>
       <div class="gauge-nome">${label}</div>
       <div class="gauge-stato" style="color:${colore}">✓ ${stato}</div></div>`;
@@ -930,12 +930,12 @@ class HomeDoctorPanel extends HTMLElement {
         <section class="sezione"><div class="sezione-head statica">
           <ha-icon icon="mdi:chart-line"></ha-icon><span class="sezione-label">Andamento 24 ore</span></div>
           ${this._graficoSistema("CPU e RAM", [
-            { label: "CPU", entityId: principali.cpu, colore: "var(--primary-color, #03a9f4)" },
-            { label: "RAM", entityId: principali.ram, colore: "var(--warning-color, #ffa600)" },
+            { label: "CPU", entityId: principali.cpu, colore: "#6FA8BB" },
+            { label: "RAM", entityId: principali.ram, colore: "#FBBF24" },
           ])}
           <div style="height:12px"></div>
           ${this._graficoSistema("Temperatura", [
-            { label: "Temp. CPU", entityId: principali.temperature, colore: "var(--error-color, #db4437)" },
+            { label: "Temp. CPU", entityId: principali.temperature, colore: "#F87171" },
           ])}
         </section>
       </div>`;
@@ -1061,7 +1061,7 @@ class HomeDoctorPanel extends HTMLElement {
       <div class="ring" role="img" aria-label="Punteggio salute casa ${punteggio} su 100">
         <svg viewBox="0 0 84 84" width="84" height="84">
           <circle cx="42" cy="42" r="${raggio}" fill="none"
-            stroke="var(--divider-color)" stroke-width="8"></circle>
+            stroke="rgba(255,255,255,.09)" stroke-width="8"></circle>
           <circle cx="42" cy="42" r="${raggio}" fill="none"
             stroke="${colore}" stroke-width="8" stroke-linecap="round"
             stroke-dasharray="${arco.toFixed(1)} ${circonferenza.toFixed(1)}"
@@ -1218,7 +1218,7 @@ class HomeDoctorPanel extends HTMLElement {
         : "Ignorato per sempre"
       : "";
     const coloreBordo = ignorato
-      ? "var(--disabled-text-color, #9e9e9e)"
+      ? "#7D838A"
       : grav.color;
     return `
       <article class="card ${ignorato ? "ignorata" : ""}" style="--grav:${coloreBordo}">
@@ -1277,9 +1277,9 @@ class HomeDoctorPanel extends HTMLElement {
       elSetup.innerHTML = ""; elSalute.innerHTML = ""; return;
     }
     const iconaStato = {
-      ok: ["mdi:check-circle", "var(--success-color, #43a047)", "OK"],
-      da_configurare: ["mdi:alert-circle", "var(--warning-color, #ffa600)", "Da configurare"],
-      non_verificabile: ["mdi:help-circle", "var(--disabled-text-color, #9e9e9e)", "Non verificabile"],
+      ok: ["mdi:check-circle", "#34D399", "OK"],
+      da_configurare: ["mdi:alert-circle", "#FBBF24", "Da configurare"],
+      non_verificabile: ["mdi:help-circle", "#7D838A", "Non verificabile"],
     };
     let html = "";
     let htmlSalute = "";
@@ -1306,14 +1306,14 @@ class HomeDoctorPanel extends HTMLElement {
       const sez = health.sezioni;
       const righe = [];
       for (const c of sez.entita_critiche_unavailable || [])
-        righe.push(["mdi:wifi-off", "var(--error-color, #db4437)", `Critica non disponibile: ${c.nome}`, c.entity_id]);
+        righe.push(["mdi:wifi-off", "#F87171", `Critica non disponibile: ${c.nome}`, c.entity_id]);
       for (const c of sez.componenti_non_caricati || [])
-        righe.push(["mdi:puzzle-alert-outline", "var(--warning-color, #ffa600)", `Non caricato: ${c.titolo || c.domain}`, c.stato || "stato non caricato"]);
+        righe.push(["mdi:puzzle-alert-outline", "#FBBF24", `Non caricato: ${c.titolo || c.domain}`, c.stato || "stato non caricato"]);
       for (const d of sez.riferimenti_dashboard_rotti || [])
-        righe.push(["mdi:link-variant-off", "var(--warning-color, #ffa600)", `Dashboard ${d.dashboard}: riferimenti rotti`, (d.entita || []).join(", ")]);
+        righe.push(["mdi:link-variant-off", "#FBBF24", `Dashboard ${d.dashboard}: riferimenti rotti`, (d.entita || []).join(", ")]);
       for (const v of sez.versioni_frontend || [])
         if (!v.allineate)
-          righe.push(["mdi:layers-off-outline", "var(--warning-color, #ffa600)", `Versioni non allineate: ${v.nome}`,
+          righe.push(["mdi:layers-off-outline", "#FBBF24", `Versioni non allineate: ${v.nome}`,
             Object.entries(v.versioni || {}).map(([k, val]) => `${k}=${val}`).join(" · ") +
               " — il telefono può servire la card vecchia dalla cache."]);
       htmlSalute += `<section class="sezione">
@@ -1400,9 +1400,9 @@ class HomeDoctorPanel extends HTMLElement {
 
   static _css() {
     return `
-      :host { display: block; min-height: 100%;
-        background: var(--primary-background-color);
-        color: var(--primary-text-color);
+      :host { display: block; min-height: 100%; color-scheme: dark;
+        background: #101112;
+        color: #F5F5F5;
         font-family: var(--paper-font-body1_-_font-family, Roboto, sans-serif); }
       * { box-sizing: border-box; }
       button { font: inherit; cursor: pointer; color: inherit; }
@@ -1420,13 +1420,13 @@ class HomeDoctorPanel extends HTMLElement {
       .menu-fallback { display: none; align-items: center;
         justify-content: center; width: 44px; height: 44px;
         background: none; border: none; border-radius: 50%;
-        color: var(--primary-text-color); --mdc-icon-size: 24px; }
-      .menu-fallback:active { background: var(--divider-color); }
+        color: #F5F5F5; --mdc-icon-size: 24px; }
+      .menu-fallback:active { background: rgba(255,255,255,.09); }
       .topbar.narrow .menu-fallback { display: inline-flex; }
 
       .hero { display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
-        background: var(--card-background-color);
-        border: 1px solid var(--divider-color); border-radius: 16px;
+        background: #1B1C1E;
+        border: 1px solid rgba(255,255,255,.09); border-radius: 18px;
         padding: 20px 24px; }
       .ring { position: relative; width: 84px; height: 84px; flex: 0 0 auto; }
       .ring-num { position: absolute; inset: 0; display: flex;
@@ -1434,132 +1434,133 @@ class HomeDoctorPanel extends HTMLElement {
         font-size: 28px; font-weight: 700; }
       .hero-texts { flex: 1 1 200px; min-width: 0; }
       .frase { margin: 0; font-size: 25px; line-height: 1.2; font-weight: 700; }
-      .sub { margin: 4px 0 0; font-size: 14px; color: var(--secondary-text-color); }
+      .sub { margin: 4px 0 0; font-size: 14px; color: #A8ADB3; }
       .controllo { display: inline-flex; align-items: center; gap: 8px;
-        background: var(--primary-color); color: var(--text-primary-color, #fff);
-        border: none; border-radius: 20px; padding: 9px 16px; font-weight: 600; }
+        background: linear-gradient(120deg,#1F4E5F,#2F4F74 55%,#4B3F6E); color: #fff;
+        border: none; border-radius: 14px; padding: 9px 16px; font-weight: 600; }
       .controllo ha-icon { --mdc-icon-size: 18px; }
       .controllo:hover { filter: brightness(1.08); }
 
       .storico { flex: 0 1 270px; min-width: 210px; }
       .storico-titolo { font-size: 11.5px; font-weight: 700;
         text-transform: uppercase; letter-spacing: .05em;
-        color: var(--secondary-text-color); margin-bottom: 4px; }
+        color: #A8ADB3; margin-bottom: 4px; }
       .storico svg { display: block; width: 100%; height: auto; }
       .storico-date { display: flex; justify-content: space-between; gap: 8px;
-        font-size: 11.5px; color: var(--secondary-text-color); margin-top: 2px; }
+        font-size: 11.5px; color: #A8ADB3; margin-top: 2px; }
       .storico-vuoto { margin: 6px 0 0; font-size: 13px; line-height: 1.45;
-        color: var(--secondary-text-color); }
+        color: #A8ADB3; }
 
       .schede { display: flex; gap: 8px; margin-top: 16px; overflow-x: auto;
         padding-bottom: 4px; }
       .scheda { display: inline-flex; align-items: center; gap: 7px;
-        flex: 0 0 auto; background: var(--card-background-color);
-        border: 1px solid var(--divider-color); border-radius: 18px;
-        padding: 8px 14px; font-weight: 600; color: var(--secondary-text-color); }
+        flex: 0 0 auto; background: #1B1C1E;
+        border: 1px solid rgba(255,255,255,.09); border-radius: 999px;
+        padding: 8px 14px; font-weight: 600; color: #A8ADB3; }
       .scheda ha-icon { --mdc-icon-size: 19px; }
-      .scheda.attiva { background: var(--primary-color); border-color: var(--primary-color);
-        color: var(--text-primary-color, #fff); }
+      .scheda.attiva { background: #F5F5F5; border-color: #F5F5F5;
+        color: #111; }
       .scheda-badge { background: color-mix(in srgb, currentColor 18%, transparent);
         border-radius: 11px; padding: 0 8px; font-size: 12px; font-weight: 700; }
       [data-pane][hidden] { display: none; }
       .sistema-gauges { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
       .sistema-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px;
         align-items: start; }
-      .sistema-card { --grav: var(--divider-color); border-radius: 16px; padding: 16px; }
+      .sistema-card { --grav: rgba(255,255,255,.09); border-radius: 18px; padding: 16px; }
       .gauge-card { text-align: center; }
       .gauge-valore { font-size: 24px; font-weight: 700; margin-top: -34px; }
       .gauge-vuoto { font-size: 30px; font-weight: 700; padding: 18px 0 4px;
-        color: var(--secondary-text-color); }
-      .gauge-nome { font-size: 14px; font-weight: 600; color: var(--secondary-text-color); }
+        color: #A8ADB3; }
+      .gauge-nome { font-size: 14px; font-weight: 600; color: #A8ADB3; }
       .gauge-stato { font-size: 12.5px; font-weight: 700; margin-top: 2px; }
-      .gauge-stato.neutro { color: var(--secondary-text-color); }
+      .gauge-stato.neutro { color: #A8ADB3; }
       .sistema-rows { list-style: none; margin: 0; padding: 0; }
       .sistema-rows li { display: flex; justify-content: space-between; gap: 14px;
-        padding: 9px 2px; border-bottom: 1px solid var(--divider-color); font-size: 14px; }
+        padding: 9px 2px; border-bottom: 1px solid rgba(255,255,255,.09); font-size: 14px; }
       .sistema-rows li:last-child { border-bottom: none; }
-      .sistema-rows span { color: var(--secondary-text-color); }
+      .sistema-rows span { color: #A8ADB3; }
       .sistema-graph { display: block; width: 100%; height: auto; }
       .sistema-legenda { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
-        font-size: 12.5px; color: var(--secondary-text-color); }
+        font-size: 12.5px; color: #A8ADB3; }
       .sistema-legenda i { display: inline-block; width: 14px; height: 3px;
         vertical-align: middle; margin-right: 5px; }
 
       .categorie { display: grid; grid-template-columns: repeat(5, 1fr);
         gap: 12px; margin-top: 16px; }
       .cat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
-        background: var(--card-background-color);
-        border: 2px solid var(--divider-color); border-radius: 16px;
+        background: #1B1C1E;
+        border: 1px solid rgba(255,255,255,.09); border-radius: 18px;
         padding: 14px 16px; text-align: left; transition: border-color .15s; }
-      .cat:hover { border-color: var(--primary-color); }
-      .cat.attiva { border-color: var(--primary-color);
-        box-shadow: 0 0 0 1px var(--primary-color); }
+      .cat:hover { border-color: #4A7D8F; }
+      .cat.attiva { border-color: rgba(111,168,187,.55);
+        background: #1E2A30; }
       .cat.vuota { opacity: .55; }
       .cat-icon { display: inline-flex; border-radius: 50%; padding: 8px;
         --mdc-icon-size: 24px; }
       .cat-num { font-size: 30px; font-weight: 700; line-height: 1.1; margin-top: 6px; }
-      .cat-label { font-size: 14px; color: var(--secondary-text-color); font-weight: 600; }
+      .cat-label { font-size: 14px; color: #A8ADB3; font-weight: 600; }
 
       .toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
         justify-content: space-between; margin: 20px 0 4px; }
       .chips { display: flex; flex-wrap: wrap; gap: 8px; }
       .chip { display: inline-flex; align-items: center; gap: 7px;
-        background: var(--card-background-color);
-        border: 1px solid var(--divider-color); border-radius: 18px;
+        background: #1B1C1E;
+        border: 1px solid rgba(255,255,255,.09); border-radius: 999px;
         padding: 7px 14px; font-size: 14px; font-weight: 600; }
       .chip .dot { width: 9px; height: 9px; border-radius: 50%; }
-      .chip.attiva { background: var(--primary-color);
-        color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
+      .chip.attiva { background: #F5F5F5;
+        color: #111; border-color: #F5F5F5; }
       .search { display: flex; align-items: center; gap: 8px; flex: 0 1 320px;
-        background: var(--card-background-color);
-        border: 1px solid var(--divider-color); border-radius: 18px;
-        padding: 7px 14px; color: var(--secondary-text-color); }
+        background: #141516;
+        border: 1px solid rgba(255,255,255,.09); border-radius: 12px;
+        padding: 7px 14px; color: #A8ADB3; }
       .search ha-icon { --mdc-icon-size: 20px; flex: 0 0 auto; }
+      .search:focus-within { border-color: #4A7D8F; }
       .search input { border: none; outline: none; background: transparent;
-        color: var(--primary-text-color); font: inherit; font-size: 14px;
+        color: #F5F5F5; font: inherit; font-size: 14px;
         width: 100%; min-width: 0; }
 
       .avviso { display: flex; align-items: center; gap: 8px; margin-top: 16px;
-        padding: 10px 14px; border-radius: 12px; font-size: 14px; font-weight: 600;
-        color: var(--error-color, #db4437);
-        background: color-mix(in srgb, var(--error-color, #db4437) 12%, transparent);
-        border: 1px solid color-mix(in srgb, var(--error-color, #db4437) 40%, transparent); }
+        padding: 10px 14px; border-radius: 14px; font-size: 14px; font-weight: 600;
+        color: #F87171;
+        background: color-mix(in srgb, #F87171 12%, transparent);
+        border: 1px solid color-mix(in srgb, #F87171 40%, transparent); }
       .avviso ha-icon { --mdc-icon-size: 19px; flex: 0 0 auto; }
 
       .sezione { margin-top: 22px; }
       .sezione-head.statica { cursor: default; }
       /* Card setup/health come nel render: raggio 16, bordo uniforme
          (niente accento sinistro di gravità delle card problema). */
-      .setup-card { --grav: var(--divider-color); border-radius: 16px;
+      .setup-card { --grav: rgba(255,255,255,.09); border-radius: 18px;
         padding: 16px; }
       .setup-card p { margin: 6px 0 0; font-size: 14px;
-        color: var(--secondary-text-color); line-height: 1.45; }
+        color: #A8ADB3; line-height: 1.45; }
       .setup-head { display: flex; align-items: center; gap: 8px; }
       .setup-head strong { flex: 1; min-width: 0; }
-      .stato-chip { border: 1px solid; border-radius: 12px;
+      .stato-chip { border: 1px solid; border-radius: 999px;
         padding: 2px 9px; font-size: 12px; font-weight: 700;
         white-space: nowrap; }
       .setup-card .azione { font-weight: 600;
-        color: var(--primary-text-color); }
+        color: #F5F5F5; }
       .sezione-head { display: flex; align-items: center; gap: 10px; width: 100%;
         background: none; border: none; padding: 6px 2px; text-align: left;
         font-size: 17px; font-weight: 700; }
-      .sezione-head ha-icon { --mdc-icon-size: 22px; color: var(--secondary-text-color); }
+      .sezione-head ha-icon { --mdc-icon-size: 22px; color: #A8ADB3; }
       .sezione-label { flex: 1; }
-      .count { background: var(--primary-color);
-        color: var(--text-primary-color, #fff); border-radius: 12px;
+      .count { background: #F5F5F5;
+        color: #111; border-radius: 999px;
         padding: 1px 10px; font-size: 13px; font-weight: 700; }
-      .count.neutro { background: var(--disabled-text-color, #9e9e9e); }
+      .count.neutro { background: #232527; color: #A8ADB3; }
       .chevron { transition: transform .15s; }
       .chevron.su { transform: rotate(180deg); }
       .sezione-ignorati { margin-top: 30px; }
       .ignorati-nota { margin: 2px 2px 12px; font-size: 13px;
-        color: var(--secondary-text-color); }
+        color: #A8ADB3; }
 
       .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
-      .card { background: var(--card-background-color);
-        border: 1px solid var(--divider-color);
-        border-left: 4px solid var(--grav); border-radius: 14px;
+      .card { background: #1B1C1E;
+        border: 1px solid rgba(255,255,255,.09);
+        border-left: 4px solid var(--grav); border-radius: 18px;
         padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
       .card.ignorata { opacity: .62; }
       .card-head { display: flex; align-items: center; gap: 10px; }
@@ -1569,63 +1570,62 @@ class HomeDoctorPanel extends HTMLElement {
       .card h3 { margin: 0; font-size: 16px; font-weight: 700; flex: 1;
         min-width: 0; overflow-wrap: anywhere; }
       .badge { flex: 0 0 auto; font-size: 11px; font-weight: 700;
-        text-transform: uppercase; letter-spacing: .04em; color: #fff;
-        background: var(--grav); border-radius: 8px; padding: 3px 8px; }
+        text-transform: uppercase; letter-spacing: .04em; color: var(--grav);
+        background: color-mix(in srgb, var(--grav) 14%, transparent);
+        border: 1px solid color-mix(in srgb, var(--grav) 35%, transparent);
+        border-radius: 999px; padding: 3px 9px; }
       .detail { margin: 0; font-size: 14px; line-height: 1.45; }
       .tip { margin: 0; display: flex; gap: 8px; font-size: 13px;
-        line-height: 1.45; color: var(--secondary-text-color); }
+        line-height: 1.45; color: #A8ADB3; }
       .tip ha-icon { --mdc-icon-size: 17px; flex: 0 0 auto; margin-top: 1px;
-        color: var(--warning-color, #ffa600); }
+        color: #FBBF24; }
       .ignorato-fino { margin: 0; display: flex; align-items: center; gap: 6px;
-        font-size: 13px; font-weight: 600; color: var(--secondary-text-color); }
+        font-size: 13px; font-weight: 600; color: #A8ADB3; }
       .ignorato-fino ha-icon { --mdc-icon-size: 16px; }
       .card-foot { margin-top: auto; display: flex; flex-wrap: wrap; gap: 8px;
         align-items: center; justify-content: space-between; }
       code.entity, .entita-list code { font-size: 11.5px;
-        color: var(--secondary-text-color); overflow-wrap: anywhere; }
+        color: #A8ADB3; overflow-wrap: anywhere; }
       .quando { display: inline-flex; align-items: center; gap: 4px;
-        font-size: 12.5px; font-weight: 600; color: var(--secondary-text-color); }
+        font-size: 12.5px; font-weight: 600; color: #A8ADB3; }
       .quando ha-icon { --mdc-icon-size: 15px; }
       .entita-list summary { font-size: 12.5px; font-weight: 600;
-        color: var(--primary-color); cursor: pointer; }
+        color: #6FA8BB; cursor: pointer; }
       .entita-list div { display: flex; flex-direction: column; gap: 2px;
         margin-top: 6px; }
 
       .card-actions { display: flex; flex-wrap: wrap; gap: 6px;
-        border-top: 1px solid var(--divider-color); padding-top: 10px; }
+        border-top: 1px solid rgba(255,255,255,.09); padding-top: 10px; }
       .azione { display: inline-flex; align-items: center; gap: 5px;
-        background: transparent; border: 1px solid var(--divider-color);
-        border-radius: 16px; padding: 5px 11px;
+        background: #232527; border: 1px solid rgba(255,255,255,.09);
+        border-radius: 999px; padding: 5px 11px;
         font-size: 12.5px; font-weight: 600;
-        color: var(--secondary-text-color); transition: border-color .15s, color .15s; }
+        color: #A8ADB3; transition: border-color .15s, color .15s; }
       .azione ha-icon { --mdc-icon-size: 15px; }
-      .azione:hover { border-color: var(--primary-color);
-        color: var(--primary-color); }
-      .azione.primaria { background: var(--primary-color);
-        border-color: var(--primary-color);
-        color: var(--text-primary-color, #fff); }
-      .azione.primaria:hover { color: var(--text-primary-color, #fff);
-        filter: brightness(1.08); }
-      .azione.conferma { background: var(--error-color, #db4437);
-        border-color: var(--error-color, #db4437); color: #fff; }
-      .azione.conferma:hover { color: #fff; }
+      .azione:hover { border-color: #4A7D8F; color: #F5F5F5; }
+      .azione.primaria { background: #232527;
+        border-color: rgba(255,255,255,.09); color: #F5F5F5; }
+      .azione.primaria:hover { border-color: #4A7D8F; color: #F5F5F5; }
+      .azione.conferma { background: rgba(248,113,113,.14);
+        border-color: rgba(248,113,113,.55); color: #FCA5A5; }
+      .azione.conferma:hover { color: #FCA5A5; border-color: rgba(248,113,113,.55); }
       .azione-stato { display: inline-flex; align-items: center; gap: 5px;
         font-size: 12.5px; font-weight: 600; font-style: italic;
-        color: var(--secondary-text-color); padding: 5px 2px; }
+        color: #A8ADB3; padding: 5px 2px; }
       .azione-stato ha-icon { --mdc-icon-size: 15px; }
 
       .empty { text-align: center; padding: 56px 20px;
-        background: var(--card-background-color);
-        border: 1px solid var(--divider-color); border-radius: 16px;
+        background: #1B1C1E;
+        border: 1px solid rgba(255,255,255,.09); border-radius: 18px;
         margin-top: 20px; }
-      .empty-icon { --mdc-icon-size: 64px; color: var(--success-color, #43a047); }
-      .empty-icon.neutral { color: var(--disabled-text-color, #9e9e9e); }
+      .empty-icon { --mdc-icon-size: 64px; color: #34D399; }
+      .empty-icon.neutral { color: #7D838A; }
       .empty h2 { margin: 12px 0 6px; font-size: 20px; }
       .empty p { margin: 0 auto; max-width: 440px; font-size: 14px;
-        line-height: 1.5; color: var(--secondary-text-color); }
-      .reset { margin-top: 16px; background: var(--primary-color);
-        color: var(--text-primary-color, #fff); border: none;
-        border-radius: 20px; padding: 9px 18px; font-weight: 600; }
+        line-height: 1.5; color: #A8ADB3; }
+      .reset { margin-top: 16px; background: linear-gradient(120deg,#1F4E5F,#2F4F74 55%,#4B3F6E);
+        color: #fff; border: none;
+        border-radius: 14px; padding: 9px 18px; font-weight: 600; }
 
       @media (max-width: 980px) {
         .categorie { grid-template-columns: repeat(3, 1fr); }
@@ -1645,6 +1645,6 @@ class HomeDoctorPanel extends HTMLElement {
   }
 }
 
-const PANEL_TAG = "home-doctor-panel-0-10-5";
+const PANEL_TAG = "home-doctor-panel-0-10-6";
 if (!customElements.get(PANEL_TAG))
   customElements.define(PANEL_TAG, HomeDoctorPanel);
