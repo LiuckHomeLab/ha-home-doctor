@@ -1,4 +1,4 @@
-// Home Doctor Card v0.10.4 — riepilogo salute casa per le dashboard.
+// Home Doctor Card v0.10.5 — riepilogo salute casa per le dashboard.
 // Configurazione:
 //   type: custom:home-doctor-card
 //   entity: sensor.home_doctor_problemi   # opzionale

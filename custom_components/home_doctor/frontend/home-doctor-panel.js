@@ -1,4 +1,4 @@
-// Home Doctor Panel v0.10.4 — pannello sidebar incluso nell'integrazione.
+// Home Doctor Panel v0.10.5 — pannello sidebar incluso nell'integrazione.
 // Punteggio salute casa con storico, card per categoria cliccabili,
 // filtri per gravità, ricerca, problemi come card raggruppate per tipo,
 // azioni rapide (apri entità/automazione, disattiva), problemi ignorati
@@ -12,7 +12,7 @@
 // aperte/chiuse.
 
 // Logo Habix v4 (cuore + battito) inline: niente richieste extra, nitido a ogni zoom.
-const HD_LOGO_SVG = `<svg width="56" height="56" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><defs><linearGradient id="hd-logo-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1b7dc1"/><stop offset="1" stop-color="#504cba"/></linearGradient></defs><path d="M32 56C15 43 9 33 9 22 9 13.5 15 7 22 7c4.5 0 8 2.5 10 6 2-3.5 5.5-6 10-6 7 0 13 6.5 13 15 0 11-6 21-23 34Z" fill="none" stroke="url(#hd-logo-grad)" stroke-width="6" stroke-linejoin="round"/><path d="M13 31h10l4.5-10L34 42l4-11h13" fill="none" stroke="#f5b301" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const HD_LOGO_SVG = `<svg width="40" height="40" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><defs><linearGradient id="hd-logo-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0091c9"/><stop offset="1" stop-color="#673ab7"/></linearGradient></defs><path d="M32 56C15 43 9 33 9 22 9 13.5 15 7 22 7c4.5 0 8 2.5 10 6 2-3.5 5.5-6 10-6 7 0 13 6.5 13 15 0 11-6 21-23 34Z" fill="none" stroke="url(#hd-logo-grad)" stroke-width="6" stroke-linejoin="round"/><path d="M13 31h10l4.5-10L34 42l4-11h13" fill="none" stroke="#f5b301" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 const CATEGORIE = [
   {
@@ -294,6 +294,10 @@ class HomeDoctorPanel extends HTMLElement {
     const bar = this.shadowRoot.querySelector("#topbar");
     if (!bar) return;
     bar.innerHTML = "";
+    const logo = document.createElement("span");
+    logo.className = "logo-tile";
+    logo.setAttribute("aria-hidden", "true");
+    logo.innerHTML = HD_LOGO_SVG;
     const titolo = document.createElement("div");
     titolo.className = "top-title";
     titolo.textContent = "Home Doctor";
@@ -301,7 +305,7 @@ class HomeDoctorPanel extends HTMLElement {
       if (!customElements.get("ha-menu-button")) return false;
       const btn = document.createElement("ha-menu-button");
       btn.classList.add("menu-btn");
-      bar.replaceChildren(btn, titolo);
+      bar.replaceChildren(btn, logo, titolo);
       this._menuBtn = btn;
       this._syncMenu();
       return true;
@@ -320,7 +324,7 @@ class HomeDoctorPanel extends HTMLElement {
           })
         );
       });
-      bar.replaceChildren(btn, titolo);
+      bar.replaceChildren(btn, logo, titolo);
       this._menuBtn = btn;
       // Se ha-menu-button viene definito dopo (caricamento lazy),
       // sostituisci il fallback con l'elemento standard.
@@ -334,7 +338,7 @@ class HomeDoctorPanel extends HTMLElement {
 
   _syncMenu() {
     const bar = this.shadowRoot?.querySelector("#topbar");
-    if (bar) bar.classList.toggle("visibile", this._isNarrow());
+    if (bar) bar.classList.toggle("narrow", this._isNarrow());
     const btn = this._menuBtn;
     if (btn && btn.tagName === "HA-MENU-BUTTON") {
       btn.hass = this._hass;
@@ -661,8 +665,7 @@ class HomeDoctorPanel extends HTMLElement {
     if (!this._built) this._build();
     if (!this._hass.user?.is_admin) {
       const hero = this.shadowRoot.querySelector("#hero");
-      if (hero) hero.innerHTML = `<div class="hero-texts"><h1>Home Doctor</h1>
-        <p class="frase">Solo amministratori</p>
+      if (hero) hero.innerHTML = `<div class="hero-texts"><p class="frase">Solo amministratori</p>
         <p class="sub">Questo pannello è riservato agli amministratori di Home Assistant.</p></div>`;
       for (const id of ["#schede", "#categorie", "#toolbar", "#contenuto", "#setup", "#salute", "#sistema"]) {
         const el = this.shadowRoot.querySelector(id);
@@ -999,9 +1002,7 @@ class HomeDoctorPanel extends HTMLElement {
     const el = this.shadowRoot.querySelector("#hero");
     if (!sensor) {
       el.innerHTML = `
-        <div class="hero-icon">${HD_LOGO_SVG}</div>
         <div class="hero-texts">
-          <h1>Home Doctor</h1>
           <p class="frase">Sensore non trovato</p>
           <p class="sub">Verifica che l'integrazione Home Doctor sia configurata.</p>
         </div>`;
@@ -1069,7 +1070,6 @@ class HomeDoctorPanel extends HTMLElement {
         <div class="ring-num" style="color:${colore}">${punteggio}</div>
       </div>
       <div class="hero-texts">
-        <h1>Home Doctor</h1>
         <p class="frase" style="color:${colore}">${fraseSalute(punteggio, problemi.length)}</p>
         <p class="sub">${escapeHtml(riepilogo)}${ultimoTxt ? ` · ${escapeHtml(ultimoTxt)}` : ""}${riepilogoSetupHealth}${escapeHtml(notaRisorse)}</p>
       </div>
@@ -1408,16 +1408,21 @@ class HomeDoctorPanel extends HTMLElement {
       button { font: inherit; cursor: pointer; color: inherit; }
       .page { max-width: 1080px; margin: 0 auto; padding: 20px 20px 40px; }
 
-      .topbar { display: none; align-items: center; gap: 10px; margin-bottom: 10px; }
-      .topbar.visibile { display: flex; }
-      .top-title { font-size: 20px; font-weight: 700; }
+      .topbar { display: flex; align-items: center; gap: 12px;
+        padding: 2px 2px 14px; }
+      .logo-tile { width: 52px; height: 52px; flex: 0 0 auto;
+        border-radius: 15px; background: #f4f6f8; display: flex;
+        align-items: center; justify-content: center;
+        box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+      .logo-tile svg { display: block; }
+      .top-title { font-size: 25px; font-weight: 700; letter-spacing: .01em; }
       .menu-btn { --mdc-icon-button-size: 44px; }
       .menu-fallback { display: none; align-items: center;
         justify-content: center; width: 44px; height: 44px;
         background: none; border: none; border-radius: 50%;
         color: var(--primary-text-color); --mdc-icon-size: 24px; }
       .menu-fallback:active { background: var(--divider-color); }
-      .topbar.visibile .menu-fallback { display: inline-flex; }
+      .topbar.narrow .menu-fallback { display: inline-flex; }
 
       .hero { display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
         background: var(--card-background-color);
@@ -1427,10 +1432,8 @@ class HomeDoctorPanel extends HTMLElement {
       .ring-num { position: absolute; inset: 0; display: flex;
         align-items: center; justify-content: center;
         font-size: 28px; font-weight: 700; }
-      .hero-icon { display: flex; flex: 0 0 auto; }
       .hero-texts { flex: 1 1 200px; min-width: 0; }
-      .hero h1 { margin: 0; font-size: 24px; font-weight: 700; }
-      .frase { margin: 4px 0 0; font-size: 18px; font-weight: 600; }
+      .frase { margin: 0; font-size: 25px; line-height: 1.2; font-weight: 700; }
       .sub { margin: 4px 0 0; font-size: 14px; color: var(--secondary-text-color); }
       .controllo { display: inline-flex; align-items: center; gap: 8px;
         background: var(--primary-color); color: var(--text-primary-color, #fff);
@@ -1642,6 +1645,6 @@ class HomeDoctorPanel extends HTMLElement {
   }
 }
 
-const PANEL_TAG = "home-doctor-panel-0-10-4";
+const PANEL_TAG = "home-doctor-panel-0-10-5";
 if (!customElements.get(PANEL_TAG))
   customElements.define(PANEL_TAG, HomeDoctorPanel);
