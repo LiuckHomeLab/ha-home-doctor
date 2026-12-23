@@ -75,6 +75,10 @@ def _problema(
     entita: list[str] | None = None,
     automation_id: str | None = None,
     marketplace_repository: str | None = None,
+    device_id: str | None = None,
+    config_entry_id: str | None = None,
+    integration_domain: str | None = None,
+    integration_state: str | None = None,
 ) -> dict[str, Any]:
     problema = {
         "key": key,
@@ -91,6 +95,17 @@ def _problema(
         problema["automation_id"] = str(automation_id)
     if marketplace_repository:
         problema["marketplace_repository"] = marketplace_repository
+    # Contesto per la diagnostica guidata (solo se noto davvero):
+    # permette al pannello di aprire dispositivo/integrazione giusti
+    # e al backend di rivalidare una eventuale ricarica sicura.
+    if device_id:
+        problema["device_id"] = str(device_id)
+    if config_entry_id:
+        problema["config_entry_id"] = str(config_entry_id)
+    if integration_domain:
+        problema["integration_domain"] = str(integration_domain)
+    if integration_state:
+        problema["integration_state"] = str(integration_state)
     return problema
 
 
@@ -213,6 +228,7 @@ def detect_problems(
                         da_quando=da_quando,
                         dispositivo=device_name,
                         entita=[g["entity_id"] for g in gruppo],
+                        device_id=primo.get("device_id"),
                     )
                 )
             else:
@@ -226,6 +242,7 @@ def detect_problems(
                         gravita=gravita,
                         da_quando=da_quando,
                         dispositivo=primo.get("device_name"),
+                        device_id=primo.get("device_id"),
                     )
                 )
 
@@ -256,6 +273,7 @@ def detect_problems(
                         dettaglio="Batteria scarica (segnalata dal dispositivo)",
                         gravita=GRAVITA_MEDIA,
                         dispositivo=state.get("device_name"),
+                        device_id=state.get("device_id"),
                     )
                 )
             else:
@@ -273,6 +291,7 @@ def detect_problems(
                             dettaglio=f"Batteria al {livello:g}%",
                             gravita=GRAVITA_ALTA if livello < 10 else GRAVITA_MEDIA,
                             dispositivo=state.get("device_name"),
+                            device_id=state.get("device_id"),
                         )
                     )
 
@@ -357,6 +376,7 @@ def detect_problems(
                     ),
                     gravita=GRAVITA_BASSA,
                     dispositivo=primo.get("device_name"),
+                    device_id=primo.get("device_id"),
                 )
             )
         else:
@@ -384,6 +404,7 @@ def detect_problems(
                     gravita=GRAVITA_BASSA,
                     dispositivo=primo.get("device_name"),
                     entita=[g["entity_id"] for g in gruppo],
+                    device_id=primo.get("device_id"),
                 )
             )
 
@@ -660,6 +681,9 @@ def detect_integration_errors(
                 dettaglio=dettaglio,
                 gravita=gravita,
                 entita=[],
+                config_entry_id=entry.get("entry_id"),
+                integration_domain=entry.get("domain"),
+                integration_state=stato,
             )
         )
     return problems
@@ -714,6 +738,7 @@ def detect_pending_updates(
                     gravita=GRAVITA_BASSA,
                     da_quando=da_quando,
                     dispositivo=state.get("device_name"),
+                    device_id=state.get("device_id"),
                 )
             )
     first_seen = {
@@ -779,6 +804,9 @@ def detect_unused_integrations(
                 dettaglio=dettaglio,
                 gravita=GRAVITA_BASSA,
                 entita=[],
+                config_entry_id=entry.get("entry_id"),
+                integration_domain=domain,
+                integration_state=stato,
             )
         )
     return problems
@@ -878,6 +906,7 @@ def detect_battery_drain(
                 ),
                 gravita=GRAVITA_MEDIA,
                 dispositivo=state.get("device_name"),
+                device_id=state.get("device_id"),
             )
         )
     return problems
@@ -2520,3 +2549,444 @@ def health_problems(esito: dict[str, Any]) -> list[dict[str, Any]]:
                       "telefono può servire la card vecchia dalla cache.",
             gravita=GRAVITA_MEDIA, entita=[]))
     return problems
+
+
+# ---------------------------------------------------------------------------
+# Diagnostica guidata (fase 5)
+# ---------------------------------------------------------------------------
+# Ogni problema viene arricchito, in modo retrocompatibile (i campi
+# storici restano identici), con:
+#   guidance: spiegazione semplice, impatto, causa probabile prudente
+#             e passi consigliati;
+#   actions:  solo azioni sicure (apri la pagina giusta, ricontrolla,
+#             ignora/ripristina). L'unica azione che tocca il sistema
+#             e' la ricarica di un'integrazione gia' in errore di
+#             avvio, sempre con conferma esplicita e rivalidata lato
+#             server: niente installazioni, riavvii, spegnimenti o
+#             rimozioni proposti dalla guida;
+#   verify:   come verificare l'esito dopo l'azione.
+# Le cause sono sempre formulate con prudenza ("potrebbe"): dai soli
+# stati non si puo' sapere con certezza perche' qualcosa non va.
+
+# Integrazioni di sistema/core: mai ricaricate dalla guida, anche se
+# in errore (ricaricarle puo' interrompere Home Assistant stesso).
+DOMINI_RICARICA_ESCLUSI = {
+    "home_doctor", "hassio", "backup", "recorder", "history",
+    "logbook", "frontend", "http", "websocket_api", "lovelace",
+    "automation", "script", "scene", "person", "zone", "sun",
+    "system_health", "diagnostics", "repairs", "energy",
+    "marketplace", "analytics", "go2rtc",
+}
+# Ricarica sensata solo se l'integrazione non e' caricata per un
+# errore di avvio: riprovare non puo' interrompere nulla che funzioni.
+# migration_error/failed_unload esclusi: li' serve prima capire.
+STATI_RICARICA_SICURA = {"setup_error", "setup_retry"}
+
+
+def ricarica_integrazione_sicura(domain: Any, stato: Any) -> bool:
+    """True solo per integrazioni non core gia' in errore di avvio."""
+    dominio = str(domain or "").strip().lower()
+    stato_norm = str(stato or "").split(".")[-1].lower()
+    return bool(
+        dominio
+        and dominio not in DOMINI_RICARICA_ESCLUSI
+        and stato_norm in STATI_RICARICA_SICURA
+    )
+
+
+# tipo -> (spiegazione, impatto, causa probabile, passi, verifica)
+_GUIDA_TIPI: dict[str, tuple[str, str, str, tuple[str, ...], str]] = {
+    TIPO_UNAVAILABLE: (
+        "Home Assistant non riesce più a parlare con questo dispositivo.",
+        "Finché resta così non puoi comandarlo né leggerne i valori, "
+        "e le automazioni che lo usano possono non funzionare.",
+        "Potrebbe essere spento, senza alimentazione o fuori dalla "
+        "rete; potrebbe anche essersi bloccata la sua integrazione.",
+        ("Controlla che il dispositivo sia acceso e alimentato.",
+         "Se è a batteria o Wi-Fi, verifica batteria e copertura.",
+         "Apri il dispositivo qui sotto per vedere cosa risulta."),
+        "Dopo il controllo premi «Ricontrolla ora»: se il problema "
+        "sparisce, il dispositivo è tornato raggiungibile.",
+    ),
+    TIPO_UNKNOWN: (
+        "Il sensore esiste ma non sta riportando nessun valore.",
+        "Le automazioni e le plance che usano questo valore possono "
+        "mostrare dati mancanti o non scattare.",
+        "Potrebbe non aver ancora inviato il primo valore, oppure il "
+        "dispositivo o la sua integrazione potrebbero essere fermi.",
+        ("Apri l'entità e guarda da quando non cambia.",
+         "Verifica che il dispositivo sia acceso e raggiungibile.",
+         "Se altri sensori dello stesso dispositivo sono fermi, "
+         "controlla la sua integrazione."),
+        "Premi «Ricontrolla ora» dopo qualche minuto: se il sensore "
+        "riprende a riportare valori, il problema sparisce.",
+    ),
+    TIPO_GHOST: (
+        "È il resto di una configurazione che non esiste più: "
+        "l'entità è rimasta in elenco ma non è collegata a nulla.",
+        "Non comanda niente: crea solo confusione in elenchi, "
+        "plance e ricerche.",
+        "Di solito resta dopo aver rimosso un'integrazione o un "
+        "dispositivo senza ripulire le sue entità.",
+        ("Apri l'elenco entità qui sotto.",
+         "Cerca questa entità e rimuovila solo se sei sicuro che "
+         "non serva più."),
+        "Premi «Ricontrolla ora» dopo la rimozione: la segnalazione "
+        "deve sparire.",
+    ),
+    TIPO_BATTERY: (
+        "La batteria di questo dispositivo è quasi scarica.",
+        "Se si esaurisce, il dispositivo smette di funzionare e "
+        "potrebbe non segnalare più nulla.",
+        "È il normale consumo: alcuni dispositivi consumano più "
+        "in fretta se trasmettono spesso o sono lontani dal ricevitore.",
+        ("Sostituisci o ricarica la batteria.",
+         "Dopo la sostituzione aspetta che il nuovo livello arrivi."),
+        "Premi «Ricontrolla ora»: con la batteria nuova il livello "
+        "deve risultare alto e la segnalazione sparire.",
+    ),
+    TIPO_BATTERY_DRAINING: (
+        "La batteria non è ancora scarica, ma sta calando più in "
+        "fretta del solito.",
+        "Al ritmo attuale potrebbe esaurirsi presto, lasciando il "
+        "dispositivo spento senza preavviso.",
+        "Potrebbe essere una batteria vecchia, oppure il dispositivo "
+        "trasmette più spesso o è lontano dal ricevitore.",
+        ("Prepara una batteria di ricambio.",
+         "Se il calo continua, sostituiscila prima che si esaurisca."),
+        "Ricontrolla tra qualche giorno: se il calo si ferma, la "
+        "segnalazione sparisce da sola.",
+    ),
+    TIPO_AUTOMATION_UNAVAILABLE: (
+        "Questa automazione non è caricata: in questo momento non "
+        "può scattare.",
+        "Tutto ciò che doveva fare da sola non avverrà finché non "
+        "torna disponibile.",
+        "Potrebbe esserci un errore nella sua configurazione o in "
+        "qualcosa che usa (un'entità o un servizio mancante).",
+        ("Apri l'automazione e controlla che sia completa.",
+         "Se l'hai modificata di recente, ricontrolla l'ultima modifica."),
+        "Premi «Ricontrolla ora»: se l'automazione torna caricata, "
+        "la segnalazione sparisce.",
+    ),
+    TIPO_BROKEN_REFERENCE: (
+        "L'automazione cita entità o destinatari che non esistono più.",
+        "Quando scatta, le parti che puntano a ciò che manca non "
+        "funzionano (o l'automazione si ferma).",
+        "Di solito succede dopo aver rinominato o rimosso un "
+        "dispositivo senza aggiornare le automazioni che lo usavano.",
+        ("Apri l'automazione qui sotto.",
+         "Correggi o rimuovi i riferimenti segnalati nel dettaglio."),
+        "Premi «Ricontrolla ora» dopo la correzione: se non restano "
+        "riferimenti rotti, la segnalazione sparisce.",
+    ),
+    TIPO_AUTOMATION_NEVER: (
+        "Questa automazione non è mai scattata da quando esiste.",
+        "Potrebbe non servire, oppure la condizione che la fa partire "
+        "non si verifica mai: nel dubbio non sta facendo il suo lavoro.",
+        "Potrebbe essere stagionale o di riserva, oppure trigger e "
+        "condizioni potrebbero non verificarsi mai insieme.",
+        ("Apri l'automazione e rileggi quando dovrebbe partire.",
+         "Se non serve più, puoi disattivarla o rimuoverla tu."),
+        "Il ricontrollo non la fa scattare: verifica alla prima "
+        "occasione in cui dovrebbe partire davvero.",
+    ),
+    TIPO_AUTOMATION_STALE: (
+        "Questa automazione non scatta da molto tempo.",
+        "Se doveva lavorare in questo periodo, qualcosa non sta "
+        "funzionando; se è stagionale, è tutto normale.",
+        "Potrebbe essere stagionale (per esempio irrigazione in "
+        "inverno), oppure un sensore o una condizione non si "
+        "verificano più.",
+        ("Apri l'automazione e controlla trigger e condizioni.",
+         "Se è stagionale, ignorala fino alla stagione giusta."),
+        "Il ricontrollo non la fa scattare: verifica alla prima "
+        "occasione in cui dovrebbe partire davvero.",
+    ),
+    TIPO_INTEGRATION_ERROR: (
+        "Questa integrazione non si è caricata correttamente.",
+        "I suoi dispositivi ed entità possono mancare o non "
+        "rispondere finché non torna a posto.",
+        "Potrebbe essere un problema temporaneo di rete o del "
+        "servizio collegato, oppure una configurazione da correggere: "
+        "dai dati disponibili non si può sapere con certezza.",
+        ("Apri la pagina dell'integrazione e leggi cosa segnala.",
+         "Se ti chiede di accedere di nuovo o correggere qualcosa, "
+         "fallo da lì."),
+        "Dopo la correzione (o la ricarica, se proposta) premi "
+        "«Ricontrolla ora»: se l'integrazione si carica, la "
+        "segnalazione sparisce.",
+    ),
+    TIPO_INTEGRATION_UNUSED: (
+        "Questa integrazione risulta configurata ma senza entità "
+        "attive: sembra non servire più.",
+        "Non fa danni, ma tiene in elenco entità residue e rende "
+        "più difficile capire cosa è davvero in uso.",
+        "Potrebbe essere stata disabilitata o sostituita da "
+        "un'altra, oppure i suoi dispositivi non sono più presenti.",
+        ("Apri la pagina dell'integrazione e verifica se la usi ancora.",
+         "Rimuovila tu solo se sei sicuro che non serva più."),
+        "Premi «Ricontrolla ora» dopo l'eventuale rimozione: la "
+        "segnalazione deve sparire.",
+    ),
+    TIPO_MARKETPLACE_UNUSED: (
+        "Questo pacchetto è installato ma non risulta usato.",
+        "Occupa spazio e può confondere gli aggiornamenti, ma "
+        "rimuoverlo senza verificare potrebbe togliere qualcosa "
+        "che invece serve.",
+        "Potrebbe essere un duplicato o un resto di una prova; "
+        "la verifica è prudente, non una certezza.",
+        ("Apri il pacchetto nel Marketplace e verifica cosa è.",
+         "Rimuovilo solo se sei sicuro che non serva più."),
+        "Premi «Ricontrolla ora» dopo l'eventuale rimozione: la "
+        "segnalazione deve sparire.",
+    ),
+    TIPO_UPDATE_PENDING: (
+        "C'è un aggiornamento pronto da un po' di tempo.",
+        "Restare indietro può voler dire perdere correzioni e "
+        "migliorie; aggiornare senza leggere le note può invece "
+        "cambiare comportamenti a cui sei abituato.",
+        "È normale rimandare: l'aggiornamento resta in attesa "
+        "finché non decidi tu di installarlo.",
+        ("Apri la pagina Aggiornamenti e leggi le note di rilascio.",
+         "Installa tu quando hai un momento tranquillo: "
+         "Home Doctor non aggiorna mai da solo."),
+        "Dopo l'aggiornamento premi «Ricontrolla ora»: la "
+        "segnalazione deve sparire.",
+    ),
+    TIPO_SYSTEM_RESOURCE: (
+        "Una risorsa del sistema (processore, memoria, disco o "
+        "temperatura) è oltre la soglia impostata.",
+        "Home Assistant può diventare lento o, con disco pieno o "
+        "temperatura alta, rischiare blocchi.",
+        "Potrebbe essere un carico temporaneo, oppure qualcosa che "
+        "consuma risorse in continuazione: serve guardare la scheda "
+        "Sistema per capirlo.",
+        ("Apri la scheda Sistema di Home Doctor o la pagina Sistema.",
+         "Se è il disco, libera spazio (vecchi backup o registrazioni)."),
+        "Premi «Ricontrolla ora» dopo qualche minuto: se il valore "
+        "scende sotto soglia, la segnalazione sparisce.",
+    ),
+    TIPO_BACKUP: (
+        "Qualcosa nei backup non è a posto, come dice il dettaglio.",
+        "Senza una copia recente e fuori dal sistema, un guasto "
+        "potrebbe farti perdere configurazione e storia della casa.",
+        "Potrebbe essere una copia non riuscita, una posizione "
+        "esterna non raggiungibile o una impostazione da completare.",
+        ("Apri la pagina Backup e controlla copie e posizioni.",
+         "Verifica che esista una copia recente anche fuori dal sistema."),
+        "Premi «Ricontrolla ora» dopo la correzione: se i backup "
+        "sono a posto, la segnalazione sparisce.",
+    ),
+    TIPO_SETUP: (
+        "Una configurazione risulta incompleta, come dice il dettaglio.",
+        "La funzione collegata può non lavorare del tutto (per "
+        "esempio notifiche che non partono).",
+        "Di solito manca un dato da scegliere nelle opzioni "
+        "dell'integrazione.",
+        ("Apri la scheda Setup di Home Doctor: ogni voce dice "
+         "cosa manca e dove andare.",),
+        "Premi «Ricontrolla ora» dopo aver completato la "
+        "configurazione: la voce deve risultare a posto.",
+    ),
+    TIPO_HEALTH: (
+        "Il controllo dopo gli aggiornamenti ha trovato qualcosa "
+        "da guardare, come dice il dettaglio.",
+        "A seconda del caso, plance o card possono mostrare dati "
+        "mancanti o versioni vecchie.",
+        "Di solito è un effetto collaterale di un aggiornamento o "
+        "di una rimozione recente.",
+        ("Apri la scheda Salute di Home Doctor per il dettaglio.",),
+        "Premi «Ricontrolla ora» dopo la correzione: la "
+        "segnalazione deve sparire.",
+    ),
+}
+
+_GUIDA_GENERICA = (
+    "Home Doctor ha rilevato qualcosa che non va, come dice il dettaglio.",
+    "L'impatto dipende dal caso: apri l'elemento segnalato per capirlo.",
+    "Dai dati disponibili non si può stabilire la causa con certezza.",
+    ("Apri l'elemento segnalato qui sotto e guarda cosa risulta.",),
+    "Premi «Ricontrolla ora» dopo la correzione: se è a posto, "
+    "la segnalazione sparisce.",
+)
+
+
+def _azione_guida(
+    azione_id: str,
+    label: str,
+    kind: str,
+    target: Any = None,
+    requires_confirmation: bool = False,
+) -> dict[str, Any]:
+    azione: dict[str, Any] = {
+        "id": azione_id,
+        "label": label,
+        "kind": kind,
+        "safe": True,
+        "requires_confirmation": bool(requires_confirmation),
+    }
+    if target:
+        azione["target"] = str(target)
+    return azione
+
+
+def _azioni_guida(problema: dict[str, Any]) -> list[dict[str, Any]]:
+    """Azioni sicure per un problema, in ordine consigliato."""
+    tipo = str(problema.get("tipo") or "")
+    chiave = str(problema.get("key") or "")
+    entity_id = str(problema.get("entity_id") or "")
+    azioni: list[dict[str, Any]] = []
+    visti: set[tuple[str, str]] = set()
+
+    def aggiungi(azione: dict[str, Any]) -> None:
+        firma = (azione["kind"], azione.get("target", ""))
+        if firma not in visti:
+            visti.add(firma)
+            azioni.append(azione)
+
+    entita_reale = bool(
+        entity_id and "." in entity_id
+        and not entity_id.startswith("config_entry.")
+    )
+    if tipo in (TIPO_AUTOMATION_UNAVAILABLE, TIPO_AUTOMATION_NEVER,
+                TIPO_AUTOMATION_STALE, TIPO_BROKEN_REFERENCE):
+        if problema.get("automation_id") or entita_reale:
+            aggiungi(_azione_guida(
+                "open_automation", "Apri automazione", "open_automation",
+                problema.get("automation_id") or entity_id))
+        else:
+            aggiungi(_azione_guida(
+                "open_page", "Apri automazioni", "open_page",
+                "/config/automation"))
+    elif tipo == TIPO_BACKUP:
+        aggiungi(_azione_guida(
+            "open_page", "Apri Backup", "open_page", "/config/backup"))
+    elif tipo == TIPO_UPDATE_PENDING:
+        aggiungi(_azione_guida(
+            "open_page", "Apri Aggiornamenti", "open_page",
+            "/config/updates"))
+        if entita_reale:
+            aggiungi(_azione_guida(
+                "open_entity", "Apri entità", "open_entity", entity_id))
+    elif tipo == TIPO_GHOST:
+        aggiungi(_azione_guida(
+            "open_page", "Apri elenco entità", "open_page",
+            "/config/entities"))
+    elif tipo == TIPO_SETUP:
+        aggiungi(_azione_guida(
+            "open_panel_tab", "Apri scheda Setup", "open_panel_tab",
+            "setup"))
+        aggiungi(_azione_guida(
+            "open_page", "Apri integrazioni", "open_page",
+            "/config/integrations"))
+    elif tipo == TIPO_HEALTH:
+        aggiungi(_azione_guida(
+            "open_panel_tab", "Apri scheda Salute", "open_panel_tab",
+            "salute"))
+        if chiave.startswith("health:dashboard"):
+            aggiungi(_azione_guida(
+                "open_page", "Apri plance", "open_page",
+                "/config/lovelace/dashboards"))
+        elif chiave.startswith("health:versioni"):
+            aggiungi(_azione_guida(
+                "open_page", "Apri integrazioni", "open_page",
+                "/config/integrations"))
+    elif tipo == TIPO_SYSTEM_RESOURCE:
+        aggiungi(_azione_guida(
+            "open_panel_tab", "Apri scheda Sistema", "open_panel_tab",
+            "sistema"))
+        if entita_reale:
+            aggiungi(_azione_guida(
+                "open_entity", "Apri sensore", "open_entity", entity_id))
+    elif tipo == TIPO_MARKETPLACE_UNUSED:
+        if problema.get("marketplace_repository"):
+            aggiungi(_azione_guida(
+                "open_marketplace", "Apri nel Marketplace",
+                "open_marketplace", problema["marketplace_repository"]))
+        if entita_reale:
+            aggiungi(_azione_guida(
+                "open_entity", "Apri entità", "open_entity", entity_id))
+    elif tipo in (TIPO_INTEGRATION_ERROR, TIPO_INTEGRATION_UNUSED):
+        dominio = problema.get("integration_domain")
+        aggiungi(_azione_guida(
+            "open_integration", "Apri integrazione", "open_integration",
+            f"/config/integrations/integration/{dominio}"
+            if dominio else "/config/integrations"))
+    else:
+        # Dispositivi/sensori e tipi sconosciuti: dispositivo se noto,
+        # altrimenti entità; integrazione collegata se nota davvero.
+        if problema.get("device_id"):
+            aggiungi(_azione_guida(
+                "open_device", "Apri dispositivo", "open_device",
+                problema["device_id"]))
+        elif entita_reale:
+            aggiungi(_azione_guida(
+                "open_entity", "Apri entità", "open_entity", entity_id))
+        dominio = problema.get("integration_domain")
+        if dominio and tipo in (TIPO_UNAVAILABLE, TIPO_UNKNOWN):
+            aggiungi(_azione_guida(
+                "open_integration", "Apri integrazione", "open_integration",
+                f"/config/integrations/integration/{dominio}"))
+
+    # Ricarica: solo integrazione gia' in errore di avvio, non core,
+    # con conferma esplicita. Il backend rivalida tutto al momento
+    # della chiamata (permessi admin, problema ancora presente).
+    if (
+        tipo == TIPO_INTEGRATION_ERROR
+        and problema.get("config_entry_id")
+        and ricarica_integrazione_sicura(
+            problema.get("integration_domain"),
+            problema.get("integration_state"),
+        )
+    ):
+        aggiungi(_azione_guida(
+            "reload_integration", "Ricarica integrazione",
+            "reload_integration", problema["config_entry_id"],
+            requires_confirmation=True))
+
+    aggiungi(_azione_guida(
+        "recheck", "Ricontrolla ora", "recheck"))
+    aggiungi(_azione_guida(
+        "ignore", "Ignora", "ignore"))
+    return azioni
+
+
+def arricchisci_problemi(
+    problems: list[dict[str, Any]],
+    contesto_entita: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Aggiunge guidance/actions/verify a ogni problema (copie nuove).
+
+    contesto_entita: {entity_id: {device_id, config_entry_id,
+    integration_domain}} dal registry, per aprire dispositivo e
+    integrazione giusti anche quando il rilevatore non li conosceva.
+    I campi storici non vengono toccati: chi legge solo quelli
+    continua a funzionare come prima.
+    """
+    contesto_entita = contesto_entita or {}
+    arricchiti: list[dict[str, Any]] = []
+    for problema in problems:
+        nuovo = dict(problema)
+        contesto = contesto_entita.get(str(nuovo.get("entity_id") or ""))
+        if contesto:
+            for campo in ("device_id", "config_entry_id",
+                          "integration_domain"):
+                if not nuovo.get(campo) and contesto.get(campo):
+                    nuovo[campo] = str(contesto[campo])
+        spiegazione, impatto, causa, passi, verifica = _GUIDA_TIPI.get(
+            str(nuovo.get("tipo") or ""), _GUIDA_GENERICA)
+        nuovo["guidance"] = {
+            "summary": spiegazione,
+            "impact": impatto,
+            "likely_cause": causa,
+            "steps": list(passi),
+        }
+        nuovo["actions"] = _azioni_guida(nuovo)
+        nuovo["verify"] = {
+            "label": "Verifica dopo l'azione",
+            "description": verifica,
+            "action_id": "recheck",
+        }
+        arricchiti.append(nuovo)
+    return arricchiti

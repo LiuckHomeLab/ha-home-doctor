@@ -39,7 +39,7 @@ def main():
     init = (COMP / "__init__.py").read_text()
     assert "require_admin=True" in init
     assert "require_admin=False" not in init
-    assert init.count("await _require_admin(hass, call)") >= 5
+    assert init.count("await _require_admin(hass, call)") >= 6
     assert "user?.is_admin" in panel
     for testo in ("Setup guidato", "Health check post-aggiornamento",
                   "Da configurare", "Non verificabile",
@@ -48,6 +48,26 @@ def main():
         assert testo in panel, f"manca nel pannello: {testo}"
     # Niente falso "Tutto ok" a health non eseguito (sezioni vuote).
     assert "Object.keys(health.sezioni).length" in panel
+
+    # Diagnostica guidata: card con impatto/causa/passi/verifica,
+    # azioni sicure dal backend, ricontrollo con esito, ricarica
+    # solo con conferma, loading/errori in pagina, form intatto.
+    for testo in ("Impatto", "Possibile causa", "Cosa fare",
+                  "Verifica dopo l'azione", "Ricontrolla ora",
+                  "Confermi ricarica?", "ricarica_integrazione",
+                  "Carico i problemi", "Dati non disponibili",
+                  "Verifica completata", "ancora presente",
+                  "_ricercaTesto", "setSelectionRange",
+                  "data-azione=\"apri-dispositivo\"",
+                  "data-azione=\"apri-pagina\"",
+                  "data-azione=\"ricontrolla\""):
+        assert testo in panel, f"manca nel pannello guidato: {testo}"
+    assert "p.guidance" in panel and "p.actions" in panel
+    assert "p.verify" in panel
+    # La guida non propone mai comandi sensibili automatici.
+    for vietato in ("install_update", "homeassistant.restart",
+                    "homeassistant.stop"):
+        assert vietato not in panel, vietato
 
     # Regola pannelli: solo hamburger barra laterale HA.
     assert "ha-menu-button" in panel

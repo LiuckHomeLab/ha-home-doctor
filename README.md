@@ -34,7 +34,21 @@ un problema nuovo.
 | Risorse di sistema | CPU/RAM sopra soglia in modo sostenuto (predefinito 90% per 10 minuti), disco pieno (85% media, 95% alta), temperatura CPU alta (predefinito 80 °C), da System Monitor auto-rilevato o sensori configurabili |
 
 Ogni problema ha gravità (alta/media/bassa), dettaglio in linguaggio
-semplice, suggerimento d'azione e da quando è presente. Le entità rumorose
+semplice, suggerimento d'azione e da quando è presente.
+
+**Diagnostica guidata**: ogni card spiega in parole semplici cosa
+significa il problema, che **impatto** ha, la **possibile causa**
+(formulata con prudenza: dai soli stati non è una certezza), i **passi
+consigliati** e come **verificare dopo l'azione**. Le azioni proposte
+sono solo sicure: aprire la pagina giusta (dispositivo, entità,
+automazione, integrazione, Backup, Aggiornamenti…), **Ricontrolla ora**
+(con esito in card: risolto o ancora presente) e ignora/ripristina.
+L'unica azione che tocca il sistema è la **ricarica di un'integrazione
+già in errore di avvio**, proposta solo in quel caso, sempre dopo
+conferma esplicita e rivalidata lato server; niente aggiornamenti,
+riavvii, spegnimenti o rimozioni automatici. Negli attributi del
+sensore ogni problema porta i campi aggiuntivi `guidance`, `actions` e
+`verify` (i campi storici restano invariati). Le entità rumorose
 si escludono in configurazione; i problemi si possono **ignorare per 30
 giorni o per sempre** dal pannello (non contano nel punteggio e non vengono
 notificati, con ripristino dalla sezione Ignorati).
@@ -45,8 +59,9 @@ Il pannello ha schede **Problemi · Setup · Salute · Sistema**: punteggio
 salute con anello colorato, frase riassuntiva e storico degli ultimi 30
 giorni; card per categoria (Offline, Batterie, Automazioni, Sistema,
 Fantasmi) che filtrano l'elenco; filtri per gravità e ricerca; problemi
-come card raggruppate per tipo in sezioni collassabili, con azioni rapide
-(apri entità/automazione, disattiva, ignora). La scheda **Sistema** mostra
+come card guidate raggruppate per tipo in sezioni collassabili, con
+azioni sicure (apri pagina/dispositivo/integrazione, ricontrolla con
+esito di verifica, ignora/ripristina). La scheda **Sistema** mostra
 gauge CPU/RAM/temperatura/swap, dettagli e grafici reali delle ultime 24
 ore dallo storico di Home Assistant; un sensore mancante è dichiarato, mai
 un grafico inventato. Su mobile compare il pulsante menu per riaprire la
@@ -119,7 +134,10 @@ installazione.
 Servizi solo amministratori, verificati lato server:
 `home_doctor.ignora_problema` (`chiave`, `giorni`; 0 = per sempre),
 `home_doctor.ripristina_problema`, `home_doctor.disinstalla_marketplace`
-(per i problemi «Installato ma non usato» ancora presenti) e i servizi con
+(per i problemi «Installato ma non usato» ancora presenti),
+`home_doctor.ricarica_integrazione` (solo integrazioni in errore di
+avvio segnalate dalla diagnostica guidata, rivalidata lato server) e i
+servizi con
 risposta `home_doctor.setup_checklist` / `home_doctor.health_check`. La
 diagnostica dell'integrazione include checklist, health check e backup,
 senza segreti.

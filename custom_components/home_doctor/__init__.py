@@ -125,6 +125,18 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         DOMAIN, "disinstalla_marketplace", _disinstalla
     )
 
+    async def _ricarica(call: ServiceCall) -> None:
+        await _require_admin(hass, call)
+        coordinator = _coordinator(hass)
+        if coordinator is not None:
+            await coordinator.async_reload_integration(
+                str(call.data.get("chiave", "")), call.context.user_id
+            )
+
+    hass.services.async_register(
+        DOMAIN, "ricarica_integrazione", _ricarica
+    )
+
     async def _setup_checklist(call: ServiceCall) -> ServiceResponse:
         await _require_admin(hass, call)
         coordinator = _coordinator(hass)

@@ -24,6 +24,7 @@ from homeassistant.util import dt as dt_util
 
 from .checks import (
     aggiorna_storico_punteggio,
+    arricchisci_problemi,
     detect_backup_problems,
     diagnostica_backup,
     estrai_retention,
@@ -42,6 +43,7 @@ from .checks import (
     setup_checklist,
     setup_problems,
     punteggio_salute,
+    ricarica_integrazione_sicura,
     resolve_system_detail_sensors,
     resolve_system_sensors,
     sort_problems,
@@ -267,6 +269,73 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await async_uninstall_repository(self.hass, user, repository)
         await self.async_refresh()
 
+    async def async_reload_integration(
+        self, chiave: str, user_id: str | None
+    ) -> None:
+        """Ricarica l'integrazione di un problema, solo se sicura.
+
+        Solo amministratori, solo problemi integration_error ancora
+        presenti la cui guida propone la ricarica, e solo se
+        l'integrazione e' tuttora in errore di avvio (setup_error/
+        setup_retry) e non e' un'integrazione di sistema: tutto
+        rivalidato sui dati correnti, mai fidarsi del solo input.
+        Dopo la ricarica ricontrolla subito, cosi' il pannello puo'
+        mostrare l'esito della verifica.
+        """
+        from homeassistant.exceptions import HomeAssistantError
+
+        user = (
+            await self.hass.auth.async_get_user(user_id) if user_id else None
+        )
+        if user is None or not user.is_admin:
+            raise HomeAssistantError(
+                "Solo un amministratore può ricaricare un'integrazione"
+            )
+        problemi = (self.data or {}).get("problemi", [])
+        problema = next(
+            (p for p in problemi if p.get("key") == chiave), None
+        )
+        azioni = (problema or {}).get("actions") or []
+        proposta = any(
+            a.get("kind") == "reload_integration"
+            and a.get("requires_confirmation")
+            for a in azioni
+            if isinstance(a, dict)
+        )
+        entry_id = (problema or {}).get("config_entry_id")
+        if (
+            problema is None
+            or problema.get("tipo") != "integration_error"
+            or not proposta
+            or not entry_id
+        ):
+            raise HomeAssistantError(
+                "Ricarica non disponibile per questo problema: "
+                "ricontrolla e riprova"
+            )
+        entry = self.hass.config_entries.async_get_entry(entry_id)
+        stato = (
+            getattr(entry.state, "name", str(entry.state))
+            if entry is not None else None
+        )
+        if (
+            entry is None
+            or entry.domain != problema.get("integration_domain")
+            or entry.disabled_by is not None
+            or not ricarica_integrazione_sicura(entry.domain, stato)
+        ):
+            raise HomeAssistantError(
+                "L'integrazione non è più in uno stato ricaricabile "
+                "in sicurezza: ricontrolla e riprova"
+            )
+        ricaricata = await self.hass.config_entries.async_reload(entry_id)
+        await self.async_refresh()
+        if not ricaricata:
+            raise HomeAssistantError(
+                "La ricarica non è riuscita: apri la pagina "
+                "dell'integrazione per vedere cosa segnala"
+            )
+
     @callback
     def async_track_state_changes(self) -> None:
         """Registra subito le transizioni a unavailable/unknown."""
@@ -363,6 +432,9 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "device_id": device_id,
                     "device_name": device_name,
                     "platform": reg_entry.platform if reg_entry else None,
+                    "config_entry_id": (
+                        reg_entry.config_entry_id if reg_entry else None
+                    ),
                     "created_at": created_at,
                 }
             )
@@ -511,6 +583,9 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "installed_version": attrs.get("installed_version"),
                     "release_url": attrs.get("release_url"),
                     "platform": reg_entry.platform if reg_entry else None,
+                    "config_entry_id": (
+                        reg_entry.config_entry_id if reg_entry else None
+                    ),
                 }
             )
         return voci
@@ -1286,6 +1361,19 @@ class HomeDoctorCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug("Health check fallito", exc_info=True)
 
         problems = sort_problems(problems)
+        # Diagnostica guidata: contesto dal registry (dispositivo e
+        # integrazione dell'entita') per aprire le pagine giuste.
+        contesto_entita = {
+            st["entity_id"]: {
+                "device_id": st.get("device_id"),
+                "config_entry_id": st.get("config_entry_id"),
+                "integration_domain": (
+                    st.get("platform") if st.get("config_entry_id") else None
+                ),
+            }
+            for st in states
+        }
+        problems = arricchisci_problemi(problems, contesto_entita)
         problems, ignorati, self._ignored = filter_ignored(
             problems, self._ignored, now
         )

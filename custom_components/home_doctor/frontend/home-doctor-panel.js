@@ -1,7 +1,12 @@
-// Home Doctor Panel v0.10.6 — pannello sidebar incluso nell'integrazione.
+// Home Doctor Panel v0.11.0 — pannello sidebar incluso nell'integrazione.
 // Punteggio salute casa con storico, card per categoria cliccabili,
 // filtri per gravità, ricerca, problemi come card raggruppate per tipo,
-// azioni rapide (apri entità/automazione, disattiva), problemi ignorati
+// azioni rapide (apri entità/automazione, disattiva), problemi ignorati.
+// Diagnostica guidata: ogni card spiega in parole semplici cosa
+// significa il problema, impatto, possibile causa prudente, passi
+// consigliati e verifica dopo l'azione; azioni solo sicure dal
+// backend (guidance/actions/verify), ricarica integrazione solo se
+// proposta dal backend e dopo conferma, ricontrollo con esito.
 // Schede Problemi/Setup/Salute/Sistema: Sistema assorbe la vecchia
 // plancia (gauge, dettagli, grafici 24h reali da storico HA).
 // Pannello solo admin (require_admin + guardia frontend + servizi).
@@ -250,6 +255,16 @@ class HomeDoctorPanel extends HTMLElement {
     this._inCorso = new Map(); // key -> {testo, azione, entityId, timer}
     this._confermaDisattiva = null; // key in attesa di conferma
     this._confermaDisinstalla = null; // key in attesa di conferma
+    this._confermaRicarica = null; // key in attesa di conferma ricarica
+    this._verifiche = new Map(); // key -> {nome, ultimo, timer} ricontrollo in attesa di esito
+    this._esiti = new Map(); // key -> {ok, testo} esito verifica da mostrare in card
+    this._avvisoTipo = "errore";
+    this._ricercaTesto = ""; // testo ricerca grezzo (form intatto ai re-render)
+    this._sensorMancanteDa = null;
+    this._timerSensorMancante = null;
+    this._controlloInCorso = false;
+    this._controlloBaseline = null;
+    this._timerControllo = null;
     this._timerConferma = null;
     this._avviso = "";
     this._timerAvviso = null;
@@ -388,12 +403,16 @@ class HomeDoctorPanel extends HTMLElement {
       <style>${HomeDoctorPanel._css()}</style>
       <div class="page">
         <div class="topbar" id="topbar"></div>
-        <header class="hero" id="hero"></header>
+        <header class="hero" id="hero"><div class="hero-texts">
+          <p class="frase">Carico i problemi…</p>
+          <p class="sub">Un momento: leggo l'ultimo controllo di Home Doctor.</p>
+        </div></header>
         <nav class="schede" id="schede" aria-label="Sezioni Home Doctor"></nav>
         <section data-pane="problemi">
           <nav class="categorie" id="categorie" aria-label="Categorie di problemi"></nav>
           <div class="toolbar" id="toolbar"></div>
-          <main id="contenuto"></main>
+          <main id="contenuto"><div class="empty" role="status">
+            <p>Carico i problemi…</p></div></main>
         </section>
         <section data-pane="setup" id="setup"></section>
         <section data-pane="salute" id="salute"></section>
@@ -451,21 +470,22 @@ class HomeDoctorPanel extends HTMLElement {
         this._categoria = null;
         this._gravita = null;
         this._ricerca = "";
+        this._ricercaTesto = "";
         const input = this.shadowRoot.querySelector("#ricerca");
         if (input) input.value = "";
         this._update();
         return;
       }
       if (ev.target.closest("[data-controllo]")) {
-        const button = this._buttonControllo();
-        if (button) {
-          this._hass.callService("button", "press", { entity_id: button });
-        }
+        this._controllaOra();
       }
     });
 
     this.shadowRoot.addEventListener("input", (ev) => {
       if (ev.target.id === "ricerca") {
+        // Testo grezzo conservato a parte: un re-render da nuovi dati
+        // non deve mai cancellare o riscrivere quanto digitato.
+        this._ricercaTesto = ev.target.value;
         this._ricerca = ev.target.value.trim().toLowerCase();
         this._renderContenuto();
       }
@@ -473,6 +493,120 @@ class HomeDoctorPanel extends HTMLElement {
   }
 
   // --- Azioni sulle card -------------------------------------------------
+
+  _vai(percorso) {
+    // Solo pagine interne di Home Assistant proposte dal backend.
+    if (!/^\/config\//.test(String(percorso || ""))) return;
+    history.pushState(null, "", percorso);
+    window.dispatchEvent(new Event("location-changed"));
+  }
+
+  _problemaDaChiave(key) {
+    return (this._problemi || []).find((p) => p.key === key)
+      || (this._ignorati || []).find((p) => p.key === key) || null;
+  }
+
+  _controllaOra() {
+    if (this._controlloInCorso) return;
+    const button = this._buttonControllo();
+    if (!button) {
+      this._mostraAvviso(
+        "Pulsante di controllo non trovato: verifica che Home Doctor sia configurato.");
+      this._update();
+      return;
+    }
+    this._controlloInCorso = true;
+    this._controlloBaseline =
+      this._sensor()?.attributes?.ultimo_controllo || null;
+    clearTimeout(this._timerControllo);
+    this._timerControllo = setTimeout(() => {
+      this._controlloInCorso = false;
+      this._mostraAvviso(
+        "Controllo non confermato: nessun nuovo esito ricevuto, riprova tra poco.");
+      this._update();
+    }, 90000);
+    this._signature = "";
+    this._update();
+    Promise.resolve(
+      this._hass.callService("button", "press", { entity_id: button })
+    ).catch((err) => {
+      clearTimeout(this._timerControllo);
+      this._controlloInCorso = false;
+      this._mostraAvviso(err?.message || "Controllo non riuscito.");
+      this._update();
+    });
+  }
+
+  // Registra una verifica in attesa: quando arriva un controllo più
+  // recente di quello di partenza, l'esito viene mostrato in card
+  // (ancora presente) o come avviso di successo (risolto).
+  _avviaVerifica(key, nome) {
+    const precedente = this._verifiche.get(key);
+    if (precedente) clearTimeout(precedente.timer);
+    this._esiti.delete(key);
+    const timer = setTimeout(() => {
+      this._verifiche.delete(key);
+      const inCorso = this._inCorso.get(key);
+      if (inCorso) { clearTimeout(inCorso.timer); this._inCorso.delete(key); }
+      this._esiti.set(key, {
+        ok: false,
+        testo: "Verifica non confermata: nessun nuovo controllo ricevuto. Riprova tra poco.",
+      });
+      this._update();
+    }, 90000);
+    this._verifiche.set(key, {
+      nome,
+      ultimo: this._sensor()?.attributes?.ultimo_controllo || null,
+      timer,
+    });
+  }
+
+  _risolviVerifiche(problemi, sensor) {
+    const ultimo = sensor?.attributes?.ultimo_controllo;
+    if (this._controlloInCorso && ultimo
+        && ultimo !== this._controlloBaseline) {
+      clearTimeout(this._timerControllo);
+      this._controlloInCorso = false;
+    }
+    if (!ultimo || !this._verifiche.size) return;
+    const chiavi = new Set(problemi.map((p) => p.key));
+    for (const [key, verifica] of [...this._verifiche]) {
+      if (ultimo === verifica.ultimo) continue;
+      clearTimeout(verifica.timer);
+      this._verifiche.delete(key);
+      const inCorso = this._inCorso.get(key);
+      if (inCorso) { clearTimeout(inCorso.timer); this._inCorso.delete(key); }
+      if (chiavi.has(key)) {
+        this._esiti.set(key, {
+          ok: false,
+          testo: "Verifica: il problema è ancora presente. Segui i passi qui sopra o riprova tra qualche minuto.",
+        });
+      } else {
+        this._esiti.delete(key);
+        this._mostraAvviso(
+          `Verifica completata: «${verifica.nome}» non è più segnalato.`,
+          "successo");
+      }
+    }
+  }
+
+  _ricontrolla(key) {
+    const problema = this._problemaDaChiave(key);
+    const button = this._buttonControllo();
+    if (!button) {
+      this._mostraAvviso(
+        "Pulsante di controllo non trovato: verifica che Home Doctor sia configurato.");
+      this._update();
+      return;
+    }
+    this._chiamaServizio(
+      key, "ricontrolla", "Ricontrollo…",
+      "button", "press", { entity_id: button },
+      "Ricontrollo non riuscito.",
+      undefined,
+      { timeoutMs: 95000, verificaNome: problema?.nome || "Problema" }
+    );
+  }
 
   _gestisciAzione(btn) {
     const { azione, key, entity, automationId, giorni } = btn.dataset;
@@ -501,6 +635,39 @@ class HomeDoctorPanel extends HTMLElement {
           })
         );
       }
+    } else if (azione === "apri-dispositivo" && btn.dataset.target) {
+      this._vai(
+        `/config/devices/device/${encodeURIComponent(btn.dataset.target)}`);
+    } else if (azione === "apri-pagina" && btn.dataset.target) {
+      this._vai(btn.dataset.target);
+    } else if (azione === "apri-scheda" && btn.dataset.target) {
+      this._scheda = btn.dataset.target;
+      this._signature = "";
+      this._update();
+    } else if (azione === "ricontrolla" && key) {
+      this._ricontrolla(key);
+    } else if (azione === "ricarica" && key) {
+      if (this._confermaRicarica !== key) {
+        // Primo click: conferma inline esplicita, reset dopo pochi secondi.
+        this._confermaRicarica = key;
+        clearTimeout(this._timerConferma);
+        this._timerConferma = setTimeout(() => {
+          this._confermaRicarica = null;
+          this._update();
+        }, 6000);
+        this._update();
+        return;
+      }
+      clearTimeout(this._timerConferma);
+      this._confermaRicarica = null;
+      const problema = this._problemaDaChiave(key);
+      this._chiamaServizio(
+        key, "ricarica", "Ricarico e verifico…",
+        "home_doctor", "ricarica_integrazione", { chiave: key },
+        "Ricarica non riuscita: apri la pagina dell'integrazione per vedere cosa segnala.",
+        undefined,
+        { timeoutMs: 95000, verificaNome: problema?.nome || "Integrazione" }
+      );
     } else if (azione === "ignora" && key) {
       this._chiamaServizio(
         key,
@@ -584,34 +751,42 @@ class HomeDoctorPanel extends HTMLElement {
     }
   }
 
-  _chiamaServizio(key, azione, testo, dominio, servizio, dati, errore, entityId) {
+  _chiamaServizio(key, azione, testo, dominio, servizio, dati, errore, entityId, opzioni = {}) {
     if (this._inCorso.has(key)) return;
+    if (opzioni.verificaNome) this._avviaVerifica(key, opzioni.verificaNome);
     // Lo stato "in corso" resta finché l'aggiornamento dal backend non
-    // conferma l'esito (vedi _pulisciInCorso); il timeout è una rete di
-    // sicurezza se l'aggiornamento non arriva.
+    // conferma l'esito (vedi _pulisciInCorso e _risolviVerifiche); il
+    // timeout è una rete di sicurezza se l'aggiornamento non arriva.
     const timer = setTimeout(() => {
       this._inCorso.delete(key);
       this._update();
-    }, 10000);
+    }, opzioni.timeoutMs || 10000);
     this._inCorso.set(key, { testo, azione, entityId, timer });
     this._update();
     Promise.resolve(this._hass.callService(dominio, servizio, dati)).catch(
       (err) => {
         clearTimeout(timer);
         this._inCorso.delete(key);
+        const verifica = this._verifiche.get(key);
+        if (verifica) {
+          clearTimeout(verifica.timer);
+          this._verifiche.delete(key);
+        }
+        // Errore in pagina, senza perdere ricerca/filtri già impostati.
         this._mostraAvviso(err?.message || errore);
         this._update();
       }
     );
   }
 
-  _mostraAvviso(testo) {
+  _mostraAvviso(testo, tipo = "errore") {
     this._avviso = testo;
+    this._avvisoTipo = tipo;
     clearTimeout(this._timerAvviso);
     this._timerAvviso = setTimeout(() => {
       this._avviso = "";
       this._update();
-    }, 6000);
+    }, tipo === "successo" ? 10000 : 8000);
   }
 
   // Rimuove gli stati "in corso" ormai confermati dai nuovi dati.
@@ -674,12 +849,44 @@ class HomeDoctorPanel extends HTMLElement {
       return;
     }
     const sensor = this._sensor();
+    if (!sensor) {
+      // Mai schermata vuota/niente attesa muta: prima "carico", poi
+      // errore in pagina con cosa controllare. Ricerca e filtri
+      // restano come l'utente li ha lasciati.
+      if (!this._sensorMancanteDa) {
+        this._sensorMancanteDa = Date.now();
+        clearTimeout(this._timerSensorMancante);
+        this._timerSensorMancante = setTimeout(() => {
+          this._signature = "";
+          this._update();
+        }, 8000);
+      }
+      const attesaLunga = Date.now() - this._sensorMancanteDa >= 8000;
+      const firmaMancante = `sensor-mancante:${attesaLunga}:${this._avviso}`;
+      if (firmaMancante === this._signature) return;
+      this._signature = firmaMancante;
+      this._renderHero(null, [], []);
+      const contenuto = this.shadowRoot.querySelector("#contenuto");
+      if (contenuto) {
+        contenuto.innerHTML = attesaLunga
+          ? `<div class="empty" role="alert"><h2>Dati non disponibili</h2>
+             <p>Non trovo il sensore dei problemi di Home Doctor.
+             Verifica in Impostazioni → Dispositivi e servizi che
+             l'integrazione sia configurata e caricata, poi riapri
+             questo pannello.</p></div>`
+          : `<div class="empty" role="status"><p>Carico i problemi…</p></div>`;
+      }
+      return;
+    }
+    this._sensorMancanteDa = null;
+    clearTimeout(this._timerSensorMancante);
     const problemi = sensor?.attributes?.problemi || [];
     const ignorati = sensor?.attributes?.problemi_ignorati || [];
     const storico = sensor?.attributes?.storico_punteggio || [];
     this._problemi = problemi;
     this._ignorati = ignorati;
     this._pulisciInCorso(problemi, ignorati);
+    this._risolviVerifiche(problemi, sensor);
     const signature = JSON.stringify([
       sensor?.entity_id,
       problemi,
@@ -702,7 +909,12 @@ class HomeDoctorPanel extends HTMLElement {
       [...this._inCorso.keys()],
       this._confermaDisattiva,
       this._confermaDisinstalla,
+      this._confermaRicarica,
+      [...this._verifiche.keys()],
+      [...this._esiti.entries()],
+      this._controlloInCorso,
       this._avviso,
+      this._avvisoTipo,
       // Gli stati delle automazioni decidono se mostrare "Disattiva".
       problemi
         .filter((p) => p.entity_id?.startsWith("automation."))
@@ -710,6 +922,13 @@ class HomeDoctorPanel extends HTMLElement {
     ]);
     if (signature === this._signature) return;
     this._signature = signature;
+    // Form intatto: se l'utente sta scrivendo nella ricerca, un
+    // aggiornamento dati non deve cancellare testo, cursore o focus.
+    const inputPrima = this.shadowRoot.querySelector("#ricerca");
+    const ricercaAttiva = inputPrima
+      && this.shadowRoot.activeElement === inputPrima;
+    const selezione = ricercaAttiva
+      ? [inputPrima.selectionStart, inputPrima.selectionEnd] : null;
     this._renderHero(sensor, problemi, storico);
     this._renderSchede(sensor, problemi);
     this._renderCategorie(problemi);
@@ -717,6 +936,16 @@ class HomeDoctorPanel extends HTMLElement {
     this._renderContenuto();
     this._renderSetupHealth(sensor);
     this._renderSistema(sensor);
+    if (ricercaAttiva) {
+      const inputDopo = this.shadowRoot.querySelector("#ricerca");
+      if (inputDopo) {
+        inputDopo.value = this._ricercaTesto;
+        inputDopo.focus();
+        try {
+          inputDopo.setSelectionRange(selezione[0], selezione[1]);
+        } catch (e) { /* selezione non ripristinabile: testo salvo */ }
+      }
+    }
     if (this._scheda === "sistema") this._caricaStoricoSistema(sensor);
   }
 
@@ -1001,10 +1230,14 @@ class HomeDoctorPanel extends HTMLElement {
   _renderHero(sensor, problemi, storico) {
     const el = this.shadowRoot.querySelector("#hero");
     if (!sensor) {
+      const attesaLunga = this._sensorMancanteDa
+        && Date.now() - this._sensorMancanteDa >= 8000;
       el.innerHTML = `
         <div class="hero-texts">
-          <p class="frase">Sensore non trovato</p>
-          <p class="sub">Verifica che l'integrazione Home Doctor sia configurata.</p>
+          <p class="frase">${attesaLunga ? "Dati non disponibili" : "Carico i problemi…"}</p>
+          <p class="sub">${attesaLunga
+            ? "Verifica che l'integrazione Home Doctor sia configurata e caricata."
+            : "Un momento: leggo l'ultimo controllo di Home Doctor."}</p>
         </div>`;
       return;
     }
@@ -1074,8 +1307,10 @@ class HomeDoctorPanel extends HTMLElement {
         <p class="sub">${escapeHtml(riepilogo)}${ultimoTxt ? ` · ${escapeHtml(ultimoTxt)}` : ""}${riepilogoSetupHealth}${escapeHtml(notaRisorse)}</p>
       </div>
       ${this._graficoStorico(storico, colore)}
-      <button class="controllo" data-controllo>
-        <ha-icon icon="mdi:refresh"></ha-icon><span>Controlla ora</span>
+      <button class="controllo" data-controllo
+        ${this._controlloInCorso ? "disabled" : ""}>
+        <ha-icon icon="mdi:refresh"></ha-icon>
+        <span>${this._controlloInCorso ? "Controllo in corso…" : "Controlla ora"}</span>
       </button>`;
   }
 
@@ -1118,7 +1353,7 @@ class HomeDoctorPanel extends HTMLElement {
       <label class="search">
         <ha-icon icon="mdi:magnify"></ha-icon>
         <input id="ricerca" type="search" placeholder="Cerca dispositivo o entità…"
-          value="${escapeHtml(this._ricerca)}" aria-label="Cerca tra i problemi">
+          value="${escapeHtml(this._ricercaTesto)}" aria-label="Cerca tra i problemi">
       </label>`;
   }
 
@@ -1128,20 +1363,108 @@ class HomeDoctorPanel extends HTMLElement {
     const entitaEsiste =
       p.entity_id && this._hass?.states?.[p.entity_id] !== undefined;
     const isAutomazione = p.entity_id?.startsWith("automation.");
-    if (isAutomazione) {
-      parti.push(`
-        <button class="azione" data-azione="apri-automazione"
-          data-entity="${escapeHtml(p.entity_id)}"
-          ${p.automation_id ? `data-automation-id="${escapeHtml(p.automation_id)}"` : ""}>
-          <ha-icon icon="mdi:robot-outline"></ha-icon>Apri automazione
-        </button>`);
-    }
-    if (entitaEsiste) {
-      parti.push(`
-        <button class="azione" data-azione="apri-entita"
-          data-entity="${escapeHtml(p.entity_id)}">
-          <ha-icon icon="mdi:open-in-new"></ha-icon>Apri entità
-        </button>`);
+    const iconaAzione = {
+      open_entity: "mdi:open-in-new",
+      open_device: "mdi:devices",
+      open_automation: "mdi:robot-outline",
+      open_page: "mdi:open-in-new",
+      open_integration: "mdi:puzzle-outline",
+      open_panel_tab: "mdi:view-dashboard-outline",
+      open_marketplace: "mdi:store-outline",
+      recheck: "mdi:refresh",
+      reload_integration: "mdi:restart",
+    };
+    // Azioni guidate dal backend (solo sicure). "ignore" diventa i
+    // due pulsanti storici 30 giorni/sempre; su una card ignorata
+    // ricontrollo e ricarica non hanno senso (esito fuorviante).
+    const guidate = Array.isArray(p.actions) ? p.actions : null;
+    if (guidate) {
+      for (const azione of guidate) {
+        if (!azione || azione.kind === "ignore") continue;
+        if (ignorato && ["recheck", "reload_integration"].includes(azione.kind)) continue;
+        if (inCorso && ["recheck", "reload_integration"].includes(azione.kind)) continue;
+        const label = escapeHtml(azione.label || "Apri");
+        const icona = iconaAzione[azione.kind] || "mdi:open-in-new";
+        if (azione.kind === "open_entity") {
+          if (!entitaEsiste && azione.target !== p.entity_id) continue;
+          parti.push(`
+            <button class="azione" data-azione="apri-entita"
+              data-entity="${escapeHtml(azione.target || p.entity_id)}">
+              <ha-icon icon="${icona}"></ha-icon>${label}
+            </button>`);
+        } else if (azione.kind === "open_automation") {
+          const isId = azione.target && azione.target !== p.entity_id;
+          parti.push(`
+            <button class="azione" data-azione="apri-automazione"
+              data-entity="${escapeHtml(p.entity_id)}"
+              ${isId ? `data-automation-id="${escapeHtml(azione.target)}"` : ""}>
+              <ha-icon icon="${icona}"></ha-icon>${label}
+            </button>`);
+        } else if (azione.kind === "open_device") {
+          parti.push(`
+            <button class="azione" data-azione="apri-dispositivo"
+              data-target="${escapeHtml(azione.target || "")}">
+              <ha-icon icon="${icona}"></ha-icon>${label}
+            </button>`);
+        } else if (azione.kind === "open_page" || azione.kind === "open_integration") {
+          parti.push(`
+            <button class="azione" data-azione="apri-pagina"
+              data-target="${escapeHtml(azione.target || "")}">
+              <ha-icon icon="${icona}"></ha-icon>${label}
+            </button>`);
+        } else if (azione.kind === "open_panel_tab") {
+          parti.push(`
+            <button class="azione" data-azione="apri-scheda"
+              data-target="${escapeHtml(azione.target || "")}">
+              <ha-icon icon="${icona}"></ha-icon>${label}
+            </button>`);
+        } else if (azione.kind === "open_marketplace") {
+          parti.push(`
+            <button class="azione" data-azione="apri-marketplace"
+              data-repository="${escapeHtml(azione.target || "")}">
+              <ha-icon icon="${icona}"></ha-icon>${label}
+            </button>`);
+        } else if (azione.kind === "recheck") {
+          parti.push(`
+            <button class="azione primaria" data-azione="ricontrolla"
+              data-key="${escapeHtml(p.key)}">
+              <ha-icon icon="${icona}"></ha-icon>${label}
+            </button>`);
+        } else if (azione.kind === "reload_integration"
+            && azione.requires_confirmation) {
+          const conferma = this._confermaRicarica === p.key;
+          parti.push(`
+            <button class="azione ${conferma ? "conferma" : ""}"
+              data-azione="ricarica" data-key="${escapeHtml(p.key)}"
+              aria-label="${conferma ? "Conferma ricarica integrazione" : "Ricarica integrazione"}">
+              <ha-icon icon="${icona}"></ha-icon>${conferma ? "Confermi ricarica?" : label}
+            </button>`);
+        }
+      }
+    } else {
+      // Backend precedente senza guida: azioni storiche + ricontrollo.
+      if (isAutomazione) {
+        parti.push(`
+          <button class="azione" data-azione="apri-automazione"
+            data-entity="${escapeHtml(p.entity_id)}"
+            ${p.automation_id ? `data-automation-id="${escapeHtml(p.automation_id)}"` : ""}>
+            <ha-icon icon="mdi:robot-outline"></ha-icon>Apri automazione
+          </button>`);
+      }
+      if (entitaEsiste) {
+        parti.push(`
+          <button class="azione" data-azione="apri-entita"
+            data-entity="${escapeHtml(p.entity_id)}">
+            <ha-icon icon="mdi:open-in-new"></ha-icon>Apri entità
+          </button>`);
+      }
+      if (!ignorato && !inCorso) {
+        parti.push(`
+          <button class="azione primaria" data-azione="ricontrolla"
+            data-key="${escapeHtml(p.key)}">
+            <ha-icon icon="mdi:refresh"></ha-icon>Ricontrolla ora
+          </button>`);
+      }
     }
     if (inCorso) {
       parti.push(
@@ -1179,11 +1502,14 @@ class HomeDoctorPanel extends HTMLElement {
             data-azione="disinstalla" data-key="${escapeHtml(p.key)}"
             aria-label="${conferma ? "Conferma disinstallazione" : "Disinstalla dal Marketplace"}">
             <ha-icon icon="mdi:package-variant-remove"></ha-icon>${conferma ? "Confermi disinstallazione?" : "Disinstalla"}
-          </button>
+          </button>`);
+        if (!guidate) {
+          parti.push(`
           <button class="azione" data-azione="apri-marketplace"
             data-repository="${escapeHtml(p.marketplace_repository)}">
             <ha-icon icon="mdi:store-outline"></ha-icon>Apri nel Marketplace
           </button>`);
+        }
       }
       parti.push(`
         <button class="azione" data-azione="ignora" data-giorni="30"
@@ -1228,11 +1554,7 @@ class HomeDoctorPanel extends HTMLElement {
           <span class="badge">${ignorato ? "Ignorato" : grav.label}</span>
         </div>
         <p class="detail">${escapeHtml(p.dettaglio)}</p>
-        ${
-          !ignorato && tipo.suggerimento
-            ? `<p class="tip"><ha-icon icon="mdi:lightbulb-outline"></ha-icon><span>${escapeHtml(tipo.suggerimento)}</span></p>`
-            : ""
-        }
+        ${this._guidaCard(p, tipo, ignorato)}
         ${
           ignoratoTxt
             ? `<p class="ignorato-fino"><ha-icon icon="mdi:eye-off-outline"></ha-icon>${escapeHtml(ignoratoTxt)}</p>`
@@ -1244,6 +1566,43 @@ class HomeDoctorPanel extends HTMLElement {
         </div>
         ${this._azioniCard(p, ignorato)}
       </article>`;
+  }
+
+  _guidaCard(p, tipo, ignorato) {
+    const guida = p.guidance;
+    if (!guida) {
+      // Backend precedente: suggerimento storico per tipo.
+      return !ignorato && tipo.suggerimento
+        ? `<p class="tip"><ha-icon icon="mdi:lightbulb-outline"></ha-icon><span>${escapeHtml(tipo.suggerimento)}</span></p>`
+        : "";
+    }
+    const riga = (etichetta, testo) => testo
+      ? `<div class="guida-riga"><span class="guida-label">${etichetta}</span>
+         <span>${escapeHtml(testo)}</span></div>` : "";
+    const passi = !ignorato && Array.isArray(guida.steps) && guida.steps.length
+      ? `<div class="guida-riga"><span class="guida-label">Cosa fare</span>
+         <ol class="guida-passi">${guida.steps.map(
+           (passo) => `<li>${escapeHtml(passo)}</li>`).join("")}</ol></div>`
+      : "";
+    const verifica = !ignorato && p.verify?.description
+      ? `<p class="guida-verifica"><ha-icon icon="mdi:check-circle-outline"></ha-icon>
+         <span><strong>${escapeHtml(p.verify.label || "Verifica dopo l'azione")}:</strong>
+         ${escapeHtml(p.verify.description)}</span></p>`
+      : "";
+    const esito = this._esiti.get(p.key);
+    const esitoHtml = esito
+      ? `<p class="guida-esito ${esito.ok ? "ok" : "warn"}" role="status">
+         <ha-icon icon="${esito.ok ? "mdi:check-circle-outline" : "mdi:alert-circle-outline"}"></ha-icon>
+         <span>${escapeHtml(esito.testo)}</span></p>`
+      : "";
+    return `<div class="guida">
+      ${guida.summary ? `<p class="guida-summary">${escapeHtml(guida.summary)}</p>` : ""}
+      ${riga("Impatto", guida.impact)}
+      ${riga("Possibile causa", guida.likely_cause)}
+      ${passi}
+      ${verifica}
+      ${esitoHtml}
+    </div>`;
   }
 
   _sezioneIgnorati() {
@@ -1344,7 +1703,9 @@ class HomeDoctorPanel extends HTMLElement {
     }
     const problemi = this._problemi || [];
     const avviso = this._avviso
-      ? `<div class="avviso" role="alert"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${escapeHtml(this._avviso)}</div>`
+      ? `<div class="avviso ${this._avvisoTipo === "successo" ? "successo" : ""}"
+          role="${this._avvisoTipo === "successo" ? "status" : "alert"}">
+          <ha-icon icon="${this._avvisoTipo === "successo" ? "mdi:check-circle-outline" : "mdi:alert-circle-outline"}"></ha-icon>${escapeHtml(this._avviso)}</div>`
       : "";
     let corpo;
     if (!problemi.length) {
@@ -1526,6 +1887,31 @@ class HomeDoctorPanel extends HTMLElement {
         background: color-mix(in srgb, #F87171 12%, transparent);
         border: 1px solid color-mix(in srgb, #F87171 40%, transparent); }
       .avviso ha-icon { --mdc-icon-size: 19px; flex: 0 0 auto; }
+      .avviso.successo { color: #34D399;
+        background: color-mix(in srgb, #34D399 12%, transparent);
+        border-color: color-mix(in srgb, #34D399 40%, transparent); }
+      .controllo:disabled { opacity: .65; cursor: default; }
+
+      .guida { display: flex; flex-direction: column; gap: 6px;
+        background: #141516; border: 1px solid rgba(255,255,255,.09);
+        border-radius: 12px; padding: 10px 12px; }
+      .guida-summary { margin: 0; font-size: 13.5px; line-height: 1.45; }
+      .guida-riga { display: flex; gap: 8px; font-size: 13px;
+        line-height: 1.45; color: #A8ADB3; }
+      .guida-label { flex: 0 0 104px; font-weight: 700; color: #F5F5F5; }
+      .guida-passi { margin: 0; padding-left: 18px; }
+      .guida-passi li { margin: 2px 0; }
+      .guida-verifica, .guida-esito { margin: 2px 0 0; display: flex;
+        gap: 7px; font-size: 13px; line-height: 1.45; color: #A8ADB3; }
+      .guida-verifica ha-icon, .guida-esito ha-icon {
+        --mdc-icon-size: 16px; flex: 0 0 auto; margin-top: 1px; }
+      .guida-verifica ha-icon { color: #6FA8BB; }
+      .guida-esito.warn { color: #FBBF24; font-weight: 600; }
+      .guida-esito.ok { color: #34D399; font-weight: 600; }
+      @media (max-width: 760px) {
+        .guida-riga { flex-direction: column; gap: 2px; }
+        .guida-label { flex: none; }
+      }
 
       .sezione { margin-top: 22px; }
       .sezione-head.statica { cursor: default; }
@@ -1645,6 +2031,6 @@ class HomeDoctorPanel extends HTMLElement {
   }
 }
 
-const PANEL_TAG = "home-doctor-panel-0-10-6";
+const PANEL_TAG = "home-doctor-panel-0-11-0";
 if (!customElements.get(PANEL_TAG))
   customElements.define(PANEL_TAG, HomeDoctorPanel);

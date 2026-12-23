@@ -56,3 +56,18 @@ health_check:
     entità critiche unavailable, componenti non caricati,
     riferimenti rotti nelle dashboard e versioni frontend/card
     non allineate.
+ricarica_integrazione:
+  name: Ricarica integrazione (diagnostica guidata)
+  description: >
+    Ricarica l'integrazione di un problema "Integrazioni in errore"
+    ancora presente, solo se è tuttora in errore di avvio e non è
+    un'integrazione di sistema. Solo amministratori; usato dal
+    pulsante Ricarica del pannello dopo conferma esplicita. Dopo la
+    ricarica riesegue subito il controllo per la verifica.
+  fields:
+    chiave:
+      name: Chiave problema
+      description: Chiave stabile del problema (campo "key" nell'attributo problemi del sensore).
+      required: true
+      selector:
+        text:
